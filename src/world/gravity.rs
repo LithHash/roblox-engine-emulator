@@ -54,7 +54,8 @@
 //! studs; a CFrame write carries them): the recorder marks a part's motion from the frame physics
 //! first moved it (`physicsFrom`), and a renderer leaves its locked particles behind from there.
 //!
-//! Not modelled: collisions (an assembly with a part that can collide stays where it is, as before), Humanoids (a part
+//! Not modelled: collisions (an assembly with a part that can collide stays where it is, as before; what a step moves fires
+//! touch events: world/touch.rs), Humanoids (a part
 //! beside one), constraints and body movers under its parts, FallenPartsDestroyHeight; a mesh's own volume and inertia (a
 //! MeshPart weighs and turns as its box); the steps a client adds when a frame runs long (five 1/240 s steps in a slow
 //! first frame) or the 1/120 s ones its adaptive stepping gave a fast thrown part for a while in one session; and a thrown
@@ -537,6 +538,10 @@ pub fn step(engine: &Engine, delta: f64) {
             }
         }
         fly(&mut state, reflection, &hooks, &setup, component, part, g, dt);
+        // (what touches what is found once the spatial index took the moves in: world/touch.rs)
+        if state.touches.listened > 0 {
+            state.touches.moved.extend_from_slice(component);
+        }
     }
     if !gone.is_empty() {
         let gravity = &mut state.gravity;

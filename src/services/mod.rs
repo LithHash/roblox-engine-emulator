@@ -1601,6 +1601,8 @@ fn install_run_service(engine: &Rc<Engine>, behaviors: &mut Behaviors, reflectio
             // The physics step: free assemblies fall (world::gravity); the spatial index takes in what entered the Workspace
             crate::luau_profile::engine_step("physics", || crate::world::gravity::step(engine, delta));
             crate::world::broadphase::index_parts(engine);
+            // Touched and TouchEnded of what the step moved, against the index as the step left it (world::touch)
+            crate::luau_profile::engine_step("physics", || crate::world::touch::step(engine));
             // Workspace.DistributedGameTime takes the frame's game time after the step, before PostSimulation; a server fires its
             // Changed for it every frame, a playing client none (Studio 0.747, tools/parity/probes/distributed_game_time.luau)
             set_game_time(engine, engine.world().workspace, now, engine.options.server());

@@ -923,6 +923,8 @@ pub struct State {
     pub joints: world::joints::Joints,
     /// Free fall: the unanchored parts in the Workspace and their velocities (world::gravity)
     pub gravity: world::gravity::Gravity,
+    /// The pairs of parts touching and what the physics step moved, for Touched and TouchEnded (world::touch)
+    pub touches: world::touch::Touches,
     /// What cameras hold beyond their properties: SetRoll's rolls (world::camera)
     pub cameras: world::camera::Cameras,
     /// The Humanoids' state machines and walks (world::humanoid)
@@ -1201,6 +1203,7 @@ impl Engine {
                 context_actions: Default::default(),
                 joints: Default::default(),
                 gravity: Default::default(),
+                touches: Default::default(),
                 cameras: Default::default(),
                 humanoids: Default::default(),
                 sounds: Default::default(),

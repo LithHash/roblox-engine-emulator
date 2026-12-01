@@ -386,6 +386,10 @@ pub fn event_signal(state: &mut State, reflection: &Reflection, id: InstanceId, 
     if name == K::AncestryChanged as NameId {
         state.ancestry_signals = state.ancestry_signals.saturating_add(1);
     }
+    // (a part's Touched or TouchEnded: from now on the physics step looks for touches, world/touch.rs)
+    if state.touches.listens(name) {
+        state.touches.listened = state.touches.listened.saturating_add(1);
+    }
     // (a value object's deprecated `changed` fires with Changed, the new value too, its handlers and Changed's in one list: the last one
     // connected of either runs first; measured, tools/parity/probes/aliases.luau and value_changed_order.luau)
     if Some(name) == reflection.changed_alias && is_value_object(reflection, state.dom.at(id).class) {

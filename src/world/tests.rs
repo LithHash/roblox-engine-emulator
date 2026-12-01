@@ -7899,6 +7899,192 @@ fn nothing_falls_in_edit_mode() {
     );
 }
 
+/// The scene the touch tests share: `Part(name, anchored, at, size)` makes a part with CanCollide off at `at` (an x, or a CFrame),
+/// `Listen(part)` logs its Touched and TouchEnded as "<part> touched <other>" and "<part> ended <other>", `Log()` reads the log.
+const TOUCH_SCENE: &str = r#"
+        local function Part(Name, Anchored, At, Size)
+            local P = Instance.new("Part")
+            P.Name = Name
+            P.Anchored = Anchored
+            P.CanCollide = false
+            P.Size = Size or Vector3.one
+            P.CFrame = if typeof(At) == "CFrame" then At else CFrame.new(At, 10, 0)
+            return P
+        end
+        local Events = {}
+        local function Listen(P)
+            P.Touched:Connect(function(Other) table.insert(Events, `{P.Name} touched {Other.Name}`) end)
+            P.TouchEnded:Connect(function(Other) table.insert(Events, `{P.Name} ended {Other.Name}`) end)
+        end
+        local function Log()
+            return table.concat(Events, ", ")
+        end
+        local function Slab(Name, At)
+            local S = Part(Name, true, CFrame.new(At, 0, 0), Vector3.new(10, 4, 10))
+            S.CanCollide = true
+            return S
+        end
+"#;
+
+/// A falling part with CanCollide off passes through an anchored slab: Touched fires on the falling part, then on the slab, as it
+/// enters, and TouchEnded the same way once it has passed through, each once (world/touch.rs; Roblox's documentation of Touched, the
+/// order not measured). CanCollide on the slab does not matter, and a part with no handler is still heard through the other's.
+#[test]
+fn a_falling_part_touches_what_it_passes_through() {
+    check_running(
+        "play",
+        &format!(
+            "{TOUCH_SCENE}{}",
+            r#"
+        local Falling, Slab1 = Part("Falling", false, 0), Slab("Slab", 0)
+        Listen(Falling) Listen(Slab1)
+        -- only the slab listens: its events fire, the falling part's own Touched has no handler
+        local Quiet, Heard = Part("Quiet", false, 20), Slab("Heard", 20)
+        Listen(Heard)
+        for _, P in { Slab1, Falling, Heard, Quiet } do
+            P.Parent = workspace
+        end
+        task.wait(1)
+        assert(Falling.Position.Y < -5, `it did not fall through: {Falling.Position.Y}`)
+        local Expected = "Falling touched Slab, Slab touched Falling, Heard touched Quiet, Falling ended Slab, Slab ended Falling, Heard ended Quiet"
+        assert(Log() == Expected, Log())
+        "#
+        ),
+        1.5,
+    );
+}
+
+/// What keeps two parts from touching: CanTouch off on either, both in one assembly, both anchored, a WorldModel's world; and a
+/// part touching nothing while it stands still (world/touch.rs).
+#[test]
+fn parts_that_cannot_touch_fire_nothing() {
+    check_running(
+        "play",
+        &format!(
+            "{TOUCH_SCENE}{}",
+            r#"
+        local Parts = {}
+        local function Add(...)
+            for _, P in { ... } do
+                Listen(P)
+                table.insert(Parts, P)
+            end
+        end
+        -- CanTouch off on the falling part, then on the slab
+        local A, SlabA = Part("A", false, 0), Slab("SlabA", 0)
+        A.CanTouch = false
+        local B, SlabB = Part("B", false, 20), Slab("SlabB", 20)
+        SlabB.CanTouch = false
+        -- two falling parts welded together, overlapping
+        local C, D = Part("C", false, 40, Vector3.new(2, 2, 2)), Part("D", false, CFrame.new(40.5, 10, 0), Vector3.new(2, 2, 2))
+        local Weld = Instance.new("WeldConstraint")
+        Weld.Part0, Weld.Part1 = C, D
+        Weld.Parent = C
+        -- two anchored parts overlapping
+        local E, F = Part("E", true, 60, Vector3.new(2, 2, 2)), Part("F", true, CFrame.new(60.5, 10, 0), Vector3.new(2, 2, 2))
+        -- a part held where it is (CanCollide on: nothing moves it yet) inside an anchored one
+        local G, H = Part("G", false, 80), Part("H", true, 80, Vector3.new(4, 4, 4))
+        G.CanCollide = true
+        Add(A, SlabA, B, SlabB, C, D, E, F, G, H)
+        for _, P in Parts do
+            P.Parent = workspace
+        end
+        -- in a WorldModel nothing falls or touches
+        local World = Instance.new("WorldModel")
+        World.Parent = workspace
+        local I, SlabI = Part("I", false, 100), Slab("SlabI", 100)
+        Listen(I) Listen(SlabI)
+        I.Parent, SlabI.Parent = World, World
+        task.wait(1)
+        assert(A.Position.Y < -5 and B.Position.Y < -5 and C.Position.Y < -5, "they did not fall")
+        assert(Log() == "", Log())
+        "#
+        ),
+        1.5,
+    );
+}
+
+/// A pair that touches ends when one of its parts leaves the Workspace (both firing TouchEnded) or is destroyed (the part left
+/// behind firing it), and when CanTouch goes off on either (world/touch.rs: not measured).
+#[test]
+fn a_touch_ends_when_a_part_leaves_or_stops_touching() {
+    check_running(
+        "play",
+        &format!(
+            "{TOUCH_SCENE}{}",
+            r#"
+        workspace.Gravity = 0
+        local function Case(Name, X)
+            local P, S = Part(Name, false, CFrame.new(X, 0, 0)), Slab("Slab" .. Name, X)
+            Listen(P) Listen(S)
+            S.Parent = workspace
+            P.Parent = workspace
+            return P, S
+        end
+        local Left, Gone, Off = Case("Left", 0), Case("Gone", 20), Case("Off", 40)
+        task.wait(0.1)
+        assert(Log() == "Left touched SlabLeft, SlabLeft touched Left, Gone touched SlabGone, SlabGone touched Gone, Off touched SlabOff, SlabOff touched Off", Log())
+        table.clear(Events)
+        Left.Parent = nil
+        Gone:Destroy()
+        Off.CanTouch = false
+        task.wait(0.1)
+        assert(Log() == "Left ended SlabLeft, SlabLeft ended Left, SlabGone ended Gone, Off ended SlabOff, SlabOff ended Off", Log())
+        "#
+        ),
+        1.0,
+    );
+}
+
+/// Touch events follow the collision groups: a falling part in a group that does not collide with the slab's touches nothing, one
+/// in a group that does touches it (world/touch.rs, Roblox's documentation of collision groups; not measured).
+#[test]
+fn parts_in_groups_that_do_not_collide_do_not_touch() {
+    check_with(
+        Options { mode: "play".into(), run_context: crate::RunContext::Server, local_player: false, ..Options::default() },
+        &format!(
+            "{TOUCH_SCENE}{}",
+            r#"
+        local PhysicsService = game:GetService("PhysicsService")
+        PhysicsService:RegisterCollisionGroup("TA")
+        PhysicsService:RegisterCollisionGroup("TB")
+        PhysicsService:CollisionGroupSetCollidable("TA", "TB", false)
+        local A, SlabA = Part("A", false, 0), Slab("SlabA", 0)
+        A.CollisionGroup, SlabA.CollisionGroup = "TA", "TB"
+        local B, SlabB = Part("B", false, 20), Slab("SlabB", 20)
+        B.CollisionGroup, SlabB.CollisionGroup = "TA", "TA"
+        for _, P in { A, SlabA, B, SlabB } do
+            Listen(P)
+            P.Parent = workspace
+        end
+        task.wait(1)
+        assert(Log() == "B touched SlabB, SlabB touched B, B ended SlabB, SlabB ended B", Log())
+        "#
+        ),
+        1.5,
+    );
+}
+
+/// Nothing touches in edit mode, where nothing is simulated.
+#[test]
+fn nothing_touches_in_edit_mode() {
+    check_running(
+        "edit",
+        &format!(
+            "{TOUCH_SCENE}{}",
+            r#"
+        local P, S = Part("P", false, CFrame.new()), Slab("S", 0)
+        Listen(P) Listen(S)
+        S.Parent = workspace
+        P.Parent = workspace
+        task.wait(0.5)
+        assert(Log() == "", Log())
+        "#
+        ),
+        1.0,
+    );
+}
+
 #[test]
 fn a_thrown_part_flies_as_a_playing_client_steps_it() {
     // Measured in a playing client (notes/macro flyprobe.luau): velocity first, then the move by it, four 1/240 s steps on

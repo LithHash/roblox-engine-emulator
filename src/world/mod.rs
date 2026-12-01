@@ -35,6 +35,7 @@ mod parts;
 pub mod query;
 mod region;
 pub mod sound;
+pub mod touch;
 
 #[cfg(test)]
 mod tests;
@@ -759,6 +760,7 @@ pub fn install(engine: &Rc<Engine>) {
     keep_homes(engine);
     joints::install(engine);
     gravity::install(engine);
+    touch::install(engine);
     parts::install(engine);
     humanoid::install(engine);
     // (Sounds: loads, lengths and playback, Play / Pause / Resume / Stop and SoundService:PlayLocalSound included)
