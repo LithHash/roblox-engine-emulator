@@ -12807,3 +12807,158 @@ fn a_moving_assemblys_first_placed_read_in_a_frame_walks_its_path() {
         ),
     );
 }
+
+/// Terrain's voxels (world/terrain.rs): a write reads back as its bytes (an occupancy to the nearest 255th, a float's), a voxel
+/// settles to one form (no occupancy is Air, Air holds nothing), the arrays are [x][y][z] with their Size, across a chunk's edge
+/// and below the origin, and CountCells and Clear see every voxel. Unmeasured rules: tools/parity/probes/terrain_voxels.luau.
+#[test]
+fn terrain_voxels_read_back_what_was_written() {
+    check(
+        r#"
+        local T = workspace.Terrain
+        local function R(X, Y, Z, SX, SY, SZ) return Region3.new(Vector3.new(X, Y, Z) * 4, Vector3.new(X + SX, Y + SY, Z + SZ) * 4) end
+        local function G(SX, SY, SZ, F)
+            local Out = {}
+            for X = 1, SX do Out[X] = {} for Y = 1, SY do Out[X][Y] = {} for Z = 1, SZ do Out[X][Y][Z] = F(X, Y, Z) end end end
+            return Out
+        end
+        local M, O = T:ReadVoxels(R(0, 0, 0, 2, 1, 1), 4)
+        assert(M[1][1][1] == Enum.Material.Air and O[2][1][1] == 0 and M.Size == Vector3.new(2, 1, 1) and O.Size == M.Size)
+        assert(T:CountCells() == 0)
+
+        local Written = { 0.5, 1, 0.001, 0.002, 2, -1, 0 / 0, 0.75 }
+        local Mats = { Enum.Material.Grass, Enum.Material.Water, Enum.Material.Rock, Enum.Material.Rock, Enum.Material.Sand, Enum.Material.Sand, Enum.Material.Sand, Enum.Material.Air }
+        T:WriteVoxels(R(0, 0, 0, 8, 1, 1), 4, G(8, 1, 1, function(X) return Mats[X] end), G(8, 1, 1, function(X) return Written[X] end))
+        M, O = T:ReadVoxels(R(0, 0, 0, 8, 1, 1), 4)
+        local function f32(N) return buffer.readf32((function() local B = buffer.create(4) buffer.writef32(B, 0, N) return B end)(), 0) end
+        local Want = { { "Grass", f32(128 / 255) }, { "Water", 1 }, { "Air", 0 }, { "Rock", f32(1 / 255) }, { "Sand", 1 }, { "Air", 0 }, { "Air", 0 }, { "Air", 0 } }
+        for X = 1, 8 do
+            assert(M[X][1][1].Name == Want[X][1] and O[X][1][1] == Want[X][2], `{X}: {M[X][1][1].Name} {O[X][1][1]}`)
+        end
+        assert(T:CountCells() == 4, T:CountCells())
+
+        -- [x][y][z] across the chunk's edge at 128 studs (voxel 32) and below the origin
+        local Low = R(30, -2, -1, 4, 3, 2)
+        T:WriteVoxels(Low, 4, G(4, 3, 2, function(X, Y, Z) return if Z == 1 then Enum.Material.Mud else Enum.Material.Slate end), G(4, 3, 2, function(X, Y, Z) return (X * 6 + Y * 2 + Z) / 255 end))
+        M, O = T:ReadVoxels(R(29, -3, -2, 6, 5, 4), 4)
+        assert(M.Size == Vector3.new(6, 5, 4) and #M == 6 and #M[1] == 5 and #M[1][1] == 4)
+        for X = 1, 4 do for Y = 1, 3 do for Z = 1, 2 do
+            assert(M[X + 1][Y + 1][Z + 1].Name == (if Z == 1 then "Mud" else "Slate") and O[X + 1][Y + 1][Z + 1] == f32((X * 6 + Y * 2 + Z) / 255))
+        end end end
+        assert(M[1][1][1] == Enum.Material.Air and M[6][5][4] == Enum.Material.Air)
+        assert(T:CountCells() == 4 + 24)
+
+        T:Clear()
+        assert(T:CountCells() == 0 and T:ReadVoxels(R(30, -2, -1, 1, 1, 1), 4)[1][1][1] == Enum.Material.Air)
+        "#,
+    );
+}
+
+/// ReadVoxelChannels and WriteVoxelChannels (Roblox's Shorelines): solid and liquid together, water alone as no solid with its
+/// liquid (and as Water in the legacy view), a channel left out kept, Water refused as a solid material; FillRegion fills
+/// whole voxels and ReplaceMaterial keeps how full each was.
+#[test]
+fn terrain_channels_fill_and_replace() {
+    check(
+        r#"
+        local T = workspace.Terrain
+        local function R(X, Y, Z, SX, SY, SZ) return Region3.new(Vector3.new(X, Y, Z) * 4, Vector3.new(X + SX, Y + SY, Z + SZ) * 4) end
+        local function G(N, F) local Out = {} for X = 1, N do Out[X] = { { F(X) } } end return Out end
+        local Region = R(0, 0, 0, 3, 1, 1)
+        local Solid = { Enum.Material.Grass, Enum.Material.Sand, Enum.Material.Air }
+        T:WriteVoxelChannels(Region, 4, {
+            SolidMaterial = G(3, function(X) return Solid[X] end),
+            SolidOccupancy = G(3, function(X) return ({ 0.4, 1, 0 })[X] end),
+            LiquidOccupancy = G(3, function() return 1 end),
+        })
+        local C = T:ReadVoxelChannels(Region, 4, { "SolidMaterial", "SolidOccupancy", "LiquidOccupancy" })
+        assert(C.Size == Vector3.new(3, 1, 1))
+        local Got = {}
+        for X = 1, 3 do table.insert(Got, `{C.SolidMaterial[X][1][1].Name} {C.SolidOccupancy[X][1][1] > 0} {C.LiquidOccupancy[X][1][1]}`) end
+        assert(table.concat(Got, ",") == "Grass true 1,Sand true 0,Air false 1", table.concat(Got, ","))
+        local M, O = T:ReadVoxels(Region, 4)
+        assert(M[1][1][1] == Enum.Material.Grass and M[3][1][1] == Enum.Material.Water and O[3][1][1] == 1)
+
+        T:WriteVoxelChannels(Region, 4, { SolidOccupancy = G(3, function() return 1 end) })
+        C = T:ReadVoxelChannels(Region, 4, { "SolidMaterial", "LiquidOccupancy" })
+        assert(C.SolidMaterial[1][1][1] == Enum.Material.Grass and C.LiquidOccupancy[1][1][1] == 0 and C.SolidOccupancy == nil)
+        assert(C.SolidMaterial[3][1][1] == Enum.Material.Air and C.LiquidOccupancy[3][1][1] == 1)
+        assert(not pcall(function() T:WriteVoxelChannels(Region, 4, { SolidMaterial = G(3, function() return Enum.Material.Water end) }) end))
+
+        T:Clear()
+        T:FillRegion(R(0, 0, 0, 4, 2, 2), 4, Enum.Material.Rock)
+        assert(T:CountCells() == 16)
+        T:WriteVoxels(R(0, 0, 0, 1, 1, 1), 4, { { { Enum.Material.Rock } } }, { { { 0.5 } } })
+        T:ReplaceMaterial(R(0, 0, 0, 4, 2, 2), 4, Enum.Material.Rock, Enum.Material.Sand)
+        M, O = T:ReadVoxels(R(0, 0, 0, 2, 1, 1), 4)
+        assert(M[1][1][1] == Enum.Material.Sand and O[1][1][1] < 1 and M[2][1][1] == Enum.Material.Sand and O[2][1][1] == 1)
+        T:ReplaceMaterial(R(0, 0, 0, 4, 2, 2), 4, Enum.Material.Sand, Enum.Material.Air)
+        T:FillRegion(R(0, 0, 0, 1, 1, 1), 4, Enum.Material.Air)
+        assert(T:CountCells() == 0)
+        "#,
+    );
+}
+
+/// The voxel methods check the resolution before the region, the region's alignment and size (2^22 voxels at most) before
+/// anything is written, and a write's arrays and materials before it writes a voxel (the words are unmeasured:
+/// tools/parity/probes/terrain_voxel_args.luau).
+#[test]
+fn terrain_voxel_methods_refuse_bad_arguments_before_writing() {
+    check(
+        r#"
+        local T = workspace.Terrain
+        local One = Region3.new(Vector3.zero, Vector3.one * 4)
+        local function Message(F) return select(2, pcall(F)) end
+        assert(Message(function() T:ReadVoxels(Region3.new(Vector3.one, Vector3.one * 4), 2) end) == "Resolution has to be 4")
+        assert(Message(function() T:ReadVoxels(Region3.new(Vector3.one, Vector3.one * 4), 4) end) == "Region has to be aligned to the grid (use Region3:ExpandToGrid)")
+        assert(pcall(function() T:ReadVoxels(Region3.new(Vector3.zero, Vector3.new(1024, 256, 1024)), 4) end))
+        assert(Message(function() T:ReadVoxels(Region3.new(Vector3.zero, Vector3.new(1024, 256, 1028)), 4) end) == "Region is too large")
+        assert(Message(function() T:ReadVoxels(One) end) == "Argument 2 missing or nil")
+        assert(Message(function() T.ReadVoxels(One, 4) end) == "Expected ':' not '.' calling member function ReadVoxels")
+        -- a write that fails writes nothing
+        assert(not pcall(function() T:WriteVoxels(Region3.new(Vector3.zero, Vector3.new(8, 4, 4)), 4, { { { Enum.Material.Grass } }, { { Enum.Material.Plastic } } }, { { { 1 } }, { { 1 } } }) end))
+        assert(not pcall(function() T:WriteVoxels(One, 4, { { { Enum.Material.Grass } } }, { { { 1, 1 } } }) end))
+        assert(not pcall(function() T:WriteVoxels(One, 4, { { { Enum.Material.Grass } } }, { { { "half" } } }) end))
+        assert(T:CountCells() == 0)
+        "#,
+    );
+}
+
+/// A Terrain read from a place carries its voxels in SmoothGrid: the first voxel method decodes it (once), and a session whose
+/// Terrain has none and is only read holds no chunk.
+#[test]
+fn terrain_reads_the_place_voxels_once_and_allocates_nothing_without_them() {
+    let (lua, engine) = start();
+    run(&lua, &engine, "local M = workspace.Terrain:ReadVoxels(Region3.new(Vector3.zero, Vector3.one * 64), 4) assert(workspace.Terrain:CountCells() == 0)");
+    assert_eq!(engine.state.borrow().terrain.chunks(), 0, "reads of an empty Terrain make no chunk");
+
+    let (lua, engine) = start();
+    let terrain = crate::world::terrain(&engine, engine.world().workspace).expect("Terrain");
+    // (one chunk at (0, 1, 0): a Grass voxel 0x80 full, then Air to the chunk's end)
+    let mut grid = vec![1u8, 5];
+    let offset = [0i32, 1, 0].map(i32::to_be_bytes);
+    grid.extend((0..4).flat_map(|byte| offset.iter().map(move |axis| axis[byte])));
+    grid.extend([0x40 | 2, 0x80, 0x80, 0xFE]);
+    for _ in 0..127 {
+        grid.extend([0x80, 0xFF]);
+    }
+    {
+        let name = engine.reflection.name_id("SmoothGrid").expect("SmoothGrid");
+        let hooks = engine.hooks.borrow();
+        crate::instance::raw_set(&mut engine.state.borrow_mut(), &engine.reflection, &hooks, terrain, name, crate::value::Value::String(crate::value::Str::new(&grid)));
+    }
+    run(
+        &lua,
+        &engine,
+        r#"
+        local T = workspace.Terrain
+        assert(T:CountCells() == 1)
+        local M, O = T:ReadVoxels(Region3.new(Vector3.new(0, 128, 0), Vector3.new(8, 132, 4)), 4)
+        assert(M[1][1][1] == Enum.Material.Grass and math.abs(O[1][1][1] - 128 / 255) < 1e-6 and M[2][1][1] == Enum.Material.Air)
+        T:FillRegion(Region3.new(Vector3.new(4, 128, 0), Vector3.new(8, 132, 4)), 4, Enum.Material.Rock)
+        assert(T:CountCells() == 2)
+        T:Clear()
+        assert(T:CountCells() == 0)
+        "#,
+    );
+}

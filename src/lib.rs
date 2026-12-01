@@ -931,6 +931,8 @@ pub struct State {
     pub sounds: world::sound::Sounds,
     /// The spatial queries' indexes: each world's parts in a grid of its own (world::broadphase)
     pub spatial: world::broadphase::Spatial,
+    /// The Workspace Terrain's voxels (world::terrain)
+    pub terrain: world::terrain::Voxels,
     /// Each LocalizationTable's entries as its contents last held them, and what each Translator reads (services/localization.rs)
     pub localization: services::localization::Localization,
     /// A loopback run's server: what changed this frame in the replicated containers, with its remote messages in their
@@ -1205,6 +1207,7 @@ impl Engine {
                 humanoids: Default::default(),
                 sounds: Default::default(),
                 spatial: Default::default(),
+                terrain: Default::default(),
                 localization: Default::default(),
                 loopback_log: None,
                 quiet_write: false,

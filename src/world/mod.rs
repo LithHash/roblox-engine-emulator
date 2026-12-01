@@ -35,6 +35,7 @@ mod parts;
 pub mod query;
 mod region;
 pub mod sound;
+pub mod terrain;
 
 #[cfg(test)]
 mod tests;
@@ -49,7 +50,7 @@ use super::{
     Engine, InstanceId, NameId, State,
     derived::{self, ReadFn, ViewEvents, WriteFn},
     instance as core,
-    lua::{Args, Flow, convert, none, raise, values},
+    lua::{Args, Flow, convert, none, raise},
     services::{GetterFn, MethodFn, SetterFn},
     value::Value,
 };
@@ -660,13 +661,6 @@ pub fn install(engine: &Rc<Engine>) {
         }));
     }
 
-    // Terrain:CountCells(): ree's Terrain holds no voxels (measured on a Studio 0.747 playing client and server:
-    // empty Terrain returns 0 and ignores extra arguments; wrong/missing self raises "Expected ':' not '.' calling
-    // member function CountCells", tools/parity/probes/selection_terrain.luau).
-    if let (Some(terrain_class), Some(count_cells)) = (reflection.class_id("Terrain"), name(engine, "CountCells")) {
-        behaviors.add_method(terrain_class, count_cells, method(|_, _, _, _| Ok(values([LuaValue::Number(0.0)]))));
-    }
-
     // Workspace:BulkMoveTo(parts, cframes, mode): each part's CFrame, with its events, once the lists pass a client's checks
     // (bulk_moves)
     if let (Some(world_root), Some(bulk)) = (reflection.class_id("WorldRoot"), name(engine, "BulkMoveTo")) {
@@ -754,6 +748,8 @@ pub fn install(engine: &Rc<Engine>) {
     broadphase::install(engine);
     query::install(engine);
     region::install(engine);
+    // (Terrain's voxels: ReadVoxels, WriteVoxels and their variants, CountCells, Clear)
+    terrain::install(engine);
     camera::install(engine);
     mouse::install(engine);
     keep_homes(engine);
