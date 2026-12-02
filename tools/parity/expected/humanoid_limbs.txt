@@ -1,0 +1,50 @@
+# engine: Roblox Studio 0.747.0.7471481, a headless playing client (script identity 2; Workspace.SignalBehavior Deferred)
+# captured: 2026-12-01
+limbs loose torso nil left nil right nil root nil 
+limbs rootless torso nil left nil right nil root nil 
+limbs r6 torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig 
+limbs r6 out of the workspace torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig 
+limbs r6 no root part torso Torso/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root Torso/Part@Rig 
+limbs r6 torso renamed torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig 
+limbs r6 rig type r15 torso HumanoidRootPart/Part@Rig left nil right nil root HumanoidRootPart/Part@Rig 
+limbs r6 rig type r15 with r15 legs torso HumanoidRootPart/Part@Rig left LeftUpperLeg/Part@Rig right nil root HumanoidRootPart/Part@Rig 
+limbs r6 legs renamed torso HumanoidRootPart/Part@Rig left nil right nil root HumanoidRootPart/Part@Rig 
+limbs r6 hips gone torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig 
+limbs r6 leg a folder torso HumanoidRootPart/Part@Rig left nil right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig 
+limbs r6 folder then a leg torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig 
+limbs r6 leg nested torso HumanoidRootPart/Part@Rig left nil right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig 
+limbs r6 leg a wedge torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/WedgePart@Rig root HumanoidRootPart/Part@Rig 
+limbs r6 root a folder torso Torso/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root Torso/Part@Rig 
+limbs humanoid in a part torso Torso/Part@Part left Left Leg/Part@Part right nil root Torso/Part@Part 
+limbs r15 torso HumanoidRootPart/Part@Rig left LeftUpperLeg/MeshPart@Rig right RightUpperLeg/MeshPart@Rig root HumanoidRootPart/Part@Rig 
+limbs r15 rig type r6 torso HumanoidRootPart/Part@Rig left nil right nil root HumanoidRootPart/Part@Rig 
+limbs r15 with r6 names torso HumanoidRootPart/Part@Rig left LeftUpperLeg/MeshPart@Rig right RightUpperLeg/MeshPart@Rig root HumanoidRootPart/Part@Rig 
+limbs r15 no root part torso UpperTorso/MeshPart@Rig left LeftUpperLeg/MeshPart@Rig right RightUpperLeg/MeshPart@Rig root UpperTorso/MeshPart@Rig 
+limbs described r6 torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig 
+write loose part Torso ok  torso nil left nil right nil root nil | fired 
+write loose nil Torso ok  torso nil left nil right nil root nil | fired 
+write loose folder Torso error Expected BasePart got Folder for Humanoid.Torso. torso nil left nil right nil root nil | fired 
+write loose text Torso error Unable to assign property Torso. BasePart expected, got string torso nil left nil right nil root nil | fired 
+write loose number Torso error Unable to assign property Torso. BasePart expected, got number torso nil left nil right nil root nil | fired 
+write r6 own head Torso ok  torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig | fired 
+write r6 other part Torso ok  torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig | fired 
+write r6 nil Torso ok  torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig | fired 
+write r15 own foot Torso ok  torso HumanoidRootPart/Part@Rig left LeftUpperLeg/MeshPart@Rig right RightUpperLeg/MeshPart@Rig root HumanoidRootPart/Part@Rig | fired 
+write loose part LeftLeg ok  torso nil left nil right nil root nil | fired 
+write loose nil LeftLeg ok  torso nil left nil right nil root nil | fired 
+write loose folder LeftLeg error Expected BasePart got Folder for Humanoid.LeftLeg. torso nil left nil right nil root nil | fired 
+write loose text LeftLeg error Unable to assign property LeftLeg. BasePart expected, got string torso nil left nil right nil root nil | fired 
+write loose number LeftLeg error Unable to assign property LeftLeg. BasePart expected, got number torso nil left nil right nil root nil | fired 
+write r6 own head LeftLeg ok  torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig | fired 
+write r6 other part LeftLeg ok  torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig | fired 
+write r6 nil LeftLeg ok  torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig | fired 
+write r15 own foot LeftLeg ok  torso HumanoidRootPart/Part@Rig left LeftUpperLeg/MeshPart@Rig right RightUpperLeg/MeshPart@Rig root HumanoidRootPart/Part@Rig | fired 
+write loose part RightLeg ok  torso nil left nil right nil root nil | fired 
+write loose nil RightLeg ok  torso nil left nil right nil root nil | fired 
+write loose folder RightLeg error Expected BasePart got Folder for Humanoid.RightLeg. torso nil left nil right nil root nil | fired 
+write loose text RightLeg error Unable to assign property RightLeg. BasePart expected, got string torso nil left nil right nil root nil | fired 
+write loose number RightLeg error Unable to assign property RightLeg. BasePart expected, got number torso nil left nil right nil root nil | fired 
+write r6 own head RightLeg ok  torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig | fired 
+write r6 other part RightLeg ok  torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig | fired 
+write r6 nil RightLeg ok  torso HumanoidRootPart/Part@Rig left Left Leg/Part@Rig right Right Leg/Part@Rig root HumanoidRootPart/Part@Rig | fired 
+write r15 own foot RightLeg ok  torso HumanoidRootPart/Part@Rig left LeftUpperLeg/MeshPart@Rig right RightUpperLeg/MeshPart@Rig root HumanoidRootPart/Part@Rig | fired 

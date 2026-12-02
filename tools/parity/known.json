@@ -1641,6 +1641,24 @@
 			"why": "a query compares its parent's AbsoluteSize, which needs a GUI layout, which plain ree has none of: plain ree's is 0 x 0, where the client's Frame is 100 x 50 (through rur, run.mjs --rur: the line matches the client from rur 7026f21 on, ST4)"
 		}
 	],
+	"style_edit_places": [
+		{
+			"line": "ReplicatedStorage color 163,162,165 size 0,0,0,0 corner error GetStyled: Instance has no active styles, cannot resolve selector '::UICorner' rotation 0 query true signals 0",
+			"why": "GetStyled of a pseudo-instance on an instance no link reaches (in ReplicatedStorage or out of the DataModel): the client raises \"Instance has no active styles, cannot resolve selector\", ree the message for a reached instance without that pseudo-instance (\"Selector segment ... not found\")"
+		},
+		{
+			"line": "out of the DataModel color 163,162,165 size 0,0,0,0 corner error GetStyled: Instance has no active styles, cannot resolve selector '::UICorner' rotation 0 query false signals 0",
+			"why": "GetStyled of a pseudo-instance on an instance no link reaches (in ReplicatedStorage or out of the DataModel): the client raises \"Instance has no active styles, cannot resolve selector\", ree the message for a reached instance without that pseudo-instance (\"Selector segment ... not found\")"
+		},
+		{
+			"line": "moved out of the DataModel color 163,162,165 size 0,0,0,0 corner error GetStyled: Instance has no active styles, cannot resolve selector '::UICorner' rotation 0 query true signals 3",
+			"why": "GetStyled of a pseudo-instance on an instance no link reaches (in ReplicatedStorage or out of the DataModel): the client raises \"Instance has no active styles, cannot resolve selector\", ree the message for a reached instance without that pseudo-instance (\"Selector segment ... not found\"); and a StyleQuery moved out of the DataModel keeps the IsActive it had in the client, where ree sets it false"
+		},
+		{
+			"line": "moved into ReplicatedStorage color 163,162,165 size 0,0,0,0 corner error GetStyled: Instance has no active styles, cannot resolve selector '::UICorner' rotation 0 query true signals 3",
+			"why": "GetStyled of a pseudo-instance on an instance no link reaches (in ReplicatedStorage or out of the DataModel): the client raises \"Instance has no active styles, cannot resolve selector\", ree the message for a reached instance without that pseudo-instance (\"Selector segment ... not found\")"
+		}
+	],
 	"description_scales": [
 		{
 			"line": "type1-prop0 hip ",
@@ -1673,6 +1691,20 @@
 		{
 			"line": "large friction ",
 			"why": "a ball socket's MaxFrictionTorque on an R15 rig a description scales: ree scales the unscaled body's torque by the volume of the socket's part, which matches a client's own computation (from the part's mass, not measured further) to two float steps (CHAR-DESCRIPTION-FRICTION); the default description's torques are as measured (rigs.luau DEFAULT_FRICTION)"
+		}
+	],
+	"humanoid_move": [
+		{
+			"line": "unit last bit 1 1 0 ",
+			"why": "a running engine's unit of a Move direction is one or two bits off a float32 unit (1/sqrt of the squared length times each component) in about 1 direction of 25, (1, 1, 0) among them; no rsqrt or double form tried matches more; open as MOVE-UNIT-LAST-BIT"
+		},
+		{
+			"line": "unit last bit 1000 0 1 ",
+			"why": "a running engine's unit of a Move direction is one or two bits off a float32 unit (1/sqrt of the squared length times each component) in about 1 direction of 25, (1, 1, 0) among them; no rsqrt or double form tried matches more; open as MOVE-UNIT-LAST-BIT"
+		},
+		{
+			"line": "step walktopoint the same ",
+			"why": "a WalkToPoint written the point it already holds leaves MoveDirection none in a client (as a new point and MoveTo do); ree's write that changes nothing reaches no hook of the Humanoid's, and a setter for it doubled a WalkToPoint write's cost: open as WALKTOPOINT-SAME-MOVEDIRECTION"
 		}
 	]
 }

@@ -486,9 +486,10 @@ pub(crate) fn set_character(state: &mut State, reflection: &Reflection, hooks: &
     }
     if let Some(added) = added {
         super::context_actions::character_set(state, player, added);
-        // (a client's LocalScripts in the model it already holds start now: scripts.rs)
-        crate::scripts::character_changed(state, player, Some(added));
         core::fire_event(state, player, names.character_added, vec![Value::Instance(added)]);
+        // (a client's LocalScripts in the model it already holds start now, after CharacterAdded's handlers: a 0.747 client runs
+        // those first, Immediate and Deferred alike, its character's scripts 0 to 3 frames on; parity-backlog probe/rur-U16)
+        crate::scripts::character_changed(state, player, Some(added));
     }
     if spawning && spawn == Spawn::Spawn && added.is_some_and(|added| super::in_data_model(state, added)) {
         reset_player_gui(state, reflection, hooks, player);

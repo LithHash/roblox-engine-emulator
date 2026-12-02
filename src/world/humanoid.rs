@@ -32,18 +32,38 @@
 //!   the state it is in change nothing. SetStateEnabled fires StateEnabledChanged at every call (None is always on); a clone starts
 //!   with every state on. Sit and PlatformStand move it to Seated and PlatformStanding and back to Running.
 //!   EvaluateStateMachine off stops all of it: GetState reads FallingDown, and ChangeState changes that at once, events and all. A
-//!   clone does not copy Sit, PlatformStand, Jump, WalkToPoint, WalkToPart, CameraOffset and TargetPoint.
+//!   clone does not copy Sit, PlatformStand, Jump, MoveDirection, WalkToPoint, WalkToPart, CameraOffset and TargetPoint.
 //! - **MoveTo** sets WalkToPart (a BasePart, or nil) and WalkToPoint (in the part's space when there is one), WalkToPoint's Changed
 //!   firing even when it is the same, and starts an 8 second clock that counts only while there is a root to step. At a step
 //!   MoveToFinished fires true with the root within 1 stud of the point across the ground (under it, the height left out), with the
 //!   part gone from the Workspace, or with the root lost, and false when the clock has run out; it fires false at once when a script
 //!   moves the root (a CFrame changed, to the point itself too). Writing WalkToPoint starts a walk too, WalkToPart does not, Move in
 //!   some direction ends one without an event; death, anchoring and EvaluateStateMachine change nothing about it.
+//! - **Move** sets MoveDirection in the call (and its Changed) for a Humanoid in the DataModel; outside it the call changes nothing.
+//!   The direction with a NaN or an infinite component is none; otherwise each component is held to ±1e6 and the result is its unit
+//!   in float32 (each component times 1 / sqrt of the squared length), none when the squared length is 1e-5 or less. Relative to the
+//!   camera, the Workspace's CurrentCamera's look flattened to the ground and made a unit is forward and (-forward.z, 0, forward.x)
+//!   right: the direction's x goes right and its -z forward, its y is dropped (a camera that looks straight up or down leaves none).
+//!   MoveDirection stays until the next Move, MoveTo or WalkToPoint write, which set it to none after WalkToPoint's Changed (a
+//!   client's write of the point it holds too, ree's not); death, Sit, EvaluateStateMachine and leaving the Workspace leave it, and
+//!   a clone starts without it.
+//!   (tools/parity/probes/humanoid_move.luau; the unit's last bit differs in about 1 direction of 25, and a camera's turn by up to
+//!   1e-6 near a vertical look: docs/engine.md.)
+//! - **Jump** is kept as written until the step takes it: every move to another state at the step sets it false first (after Sit and
+//!   PlatformStand go off, before a death's joints and the events), the first step's too. A Humanoid this side moves jumps at its
+//!   step when Jump is set, its root's assembly holds no anchored part now, it stands (Running, Seated or PlatformStanding), Jumping
+//!   is switched on and it has something to jump with (JumpPower with UseJumpPower, else JumpHeight, above 0): after a request and a
+//!   death, before Sit and PlatformStand and the first step's start. Coming into the Workspace sets Jump false.
+//!   (tools/parity/probes/humanoid_jump.luau)
+//! - **Torso, LeftLeg and RightLeg** (deprecated) read the RootPart and the BasePart named "Left Leg" and "Right Leg" (R15:
+//!   "LeftUpperLeg" and "RightUpperLeg") directly under the Humanoid's parent, wherever it is; a write is cast and changes nothing,
+//!   no Changed. (tools/parity/probes/humanoid_limbs.luau)
 //!
 //! What a client does beyond this is physics: which state a character that is free to move goes to next (Freefall, Landed, Climbing,
 //! Swimming, getting up), and the walk. ree does not simulate it: such a character stands where it is, its state stays where the
-//! rules above leave it, and a read of it, a request for one and a MoveTo that would walk report themselves (Output `missing`:
-//! "Humanoid.GetState (a state physics decides)", "Humanoid.ChangeState (a state physics decides)", "Humanoid.MoveTo (the walk)").
+//! rules above leave it, and a read of it, a request for one, a MoveTo or a Move that would walk and a jump report themselves (Output
+//! `missing`: "Humanoid.GetState (a state physics decides)", "Humanoid.ChangeState (a state physics decides)", "Humanoid.MoveTo (the
+//! walk)", "Humanoid.Move (the walk)", "Humanoid.Jump (the jump)").
 
 use std::rc::Rc;
 
@@ -88,8 +108,13 @@ const NONE: u8 = 18;
 const WALK_SECONDS: f64 = 8.0;
 const WALK_REACH: f32 = 1.0;
 
+/// Move's hold on each component of a direction, and the squared length at or below which it is none (measured: 0.003162 is,
+/// 0.0031623 is not)
+const MOVE_LIMIT: f32 = 1e6;
+const MOVE_DEAD: f32 = 1e-5;
+
 /// The properties a place does not save, which a clone starts without (measured; Health is saved as Health_XML and copied)
-const UNSAVED: [&str; 7] = ["WalkToPoint", "WalkToPart", "PlatformStand", "Sit", "Jump", "CameraOffset", "TargetPoint"];
+const UNSAVED: [&str; 8] = ["WalkToPoint", "WalkToPart", "PlatformStand", "Sit", "Jump", "MoveDirection", "CameraOffset", "TargetPoint"];
 
 /// The states physics moves a character on from (module documentation): asking for one reports itself.
 const PHYSICAL: [u8; 8] = [FALLING_DOWN, RAGDOLL, JUMPING, SWIMMING, FREEFALL, FLYING, LANDED, CLIMBING];
@@ -111,6 +136,11 @@ pub struct Names {
     sit: NameId,
     platform_stand: NameId,
     walk_to_part: NameId,
+    move_direction: NameId,
+    jump: NameId,
+    use_jump_power: NameId,
+    jump_power: NameId,
+    jump_height: NameId,
     network_state: NameId,
     health_changed: NameId,
     state_changed: NameId,
@@ -147,11 +177,15 @@ struct Kept {
     /// SetStateEnabled's switched-off states, a bit each
     disabled: u32,
     walk: Option<Walk>,
+    /// Jump is set: the property as property_changed keeps it, read at each step
+    jump: bool,
+    /// MoveDirection is not none (Move alone sets it)
+    moving: bool,
 }
 
 impl Default for Kept {
     fn default() -> Self {
-        Kept { placed: false, state: RUNNING, fresh: true, owned: false, healthy: [false; 2], asked: None, lived: false, neck: false, root: None, joint: None, unevaluated: None, disabled: 0, walk: None }
+        Kept { placed: false, state: RUNNING, fresh: true, owned: false, healthy: [false; 2], asked: None, lived: false, neck: false, root: None, joint: None, unevaluated: None, disabled: 0, walk: None, jump: false, moving: false }
     }
 }
 
@@ -218,6 +252,11 @@ impl Names {
             sit: name("Sit")?,
             platform_stand: name("PlatformStand")?,
             walk_to_part: name("WalkToPart")?,
+            move_direction: name("MoveDirection")?,
+            jump: name("Jump")?,
+            use_jump_power: name("UseJumpPower")?,
+            jump_power: name("JumpPower")?,
+            jump_height: name("JumpHeight")?,
             network_state: name("NetworkHumanoidState")?,
             health_changed: name("HealthChanged")?,
             state_changed: name("StateChanged")?,
@@ -345,12 +384,25 @@ pub fn as_stored(engine: &Engine, id: InstanceId, name: NameId, value: Value) ->
 }
 
 /// A node of a tree that came into the Workspace from outside it (gravity.rs, which walks it): a Humanoid starts over, stepped from
-/// the next step on.
+/// the next step on, its Jump false.
 #[inline]
-pub(super) fn entered(state: &mut State, node: InstanceId) {
+pub(super) fn entered(state: &mut State, reflection: &Reflection, node: InstanceId) {
     if Some(state.dom.at(node).class) != state.humanoids.class {
         return;
     }
+    let jump = state.humanoids.names.as_ref().map(|names| names.jump);
+    if let Some(jump) = jump
+        && let Some(kept) = state.humanoids.kept.get_mut(&node).filter(|kept| kept.jump)
+    {
+        kept.jump = false;
+        state.dom.exchange(node, jump, Value::Bool(false));
+        core::fire_computed_changed(state, reflection, node, jump);
+    }
+    start_over(state, node);
+}
+
+/// A Humanoid in the Workspace starts over, stepped from the next step on.
+fn start_over(state: &mut State, node: InstanceId) {
     let humanoids = &mut state.humanoids;
     let kept = humanoids.kept.entry(node).or_default();
     (kept.state, kept.fresh, kept.owned, kept.healthy, kept.asked) = (RUNNING, true, false, [false; 2], None);
@@ -363,7 +415,7 @@ pub(super) fn entered(state: &mut State, node: InstanceId) {
 /// Lists a Humanoid in the Workspace that came without a walk of its tree (a level of a lazily made plan) when something is asked of it.
 fn listed(state: &mut State, reflection: &Reflection, names: &Names, id: InstanceId) {
     if !state.humanoids.kept.get(&id).is_some_and(|kept| kept.placed) && in_workspace(state, reflection, names, id) {
-        entered(state, id);
+        start_over(state, id);
     }
 }
 
@@ -436,7 +488,7 @@ pub(crate) fn step(engine: &Rc<Engine>, delta: f64) {
             for node in state.dom.descendants(workspace) {
                 let known = state.humanoids.kept.get(&node).is_some_and(|kept| kept.placed);
                 if !known && state.dom.at(node).class == names.humanoid && in_workspace(&state, &engine.reflection, &names, node) {
-                    entered(&mut state, node);
+                    start_over(&mut state, node);
                 }
             }
         }
@@ -479,6 +531,9 @@ fn step_one(engine: &Rc<Engine>, names: &Names, id: InstanceId, delta: f64) -> b
     match next {
         Next::Stay => {}
         Next::Start => {
+            if !frame.copied {
+                jump_taken(engine, names, id);
+            }
             let mut state = engine.state.borrow_mut();
             state_event(&mut state, names, id, RUNNING, false);
             state_event(&mut state, names, id, RUNNING, true);
@@ -487,6 +542,11 @@ fn step_one(engine: &Rc<Engine>, names: &Names, id: InstanceId, delta: f64) -> b
             send(engine, &mut state, names, id, RUNNING);
         }
         Next::Go(to) => go(engine, names, id, &frame, to),
+        Next::Jump => {
+            go(engine, names, id, &frame, JUMPING);
+            // (leaving the ground is physics)
+            engine.missing(None, "Humanoid", "Jump (the jump)");
+        }
     }
     // (a server's dead Humanoid: its Health goes back to 0)
     if frame.server {
@@ -503,6 +563,8 @@ enum Next {
     /// The first step of a Humanoid that stands: RunningNoPhysics to Running
     Start,
     Go(u8),
+    /// A jump: to Jumping
+    Jump,
 }
 
 /// What a Humanoid's step does next, one move a step (module documentation).
@@ -552,6 +614,19 @@ fn decide(state: &mut State, reflection: &Reflection, names: &Names, id: Instanc
     if frame.root.is_none() {
         return Next::Stay;
     }
+    // (a jump: Jump set, from a state that takes one, the root free to move now and something to jump with; the last two read only
+    // when the rest holds)
+    let wants = kept.jump && moves && matches!(kept.state, RUNNING | SEATED | PLATFORM_STANDING) && kept.enabled(JUMPING);
+    let kept = match frame.root {
+        Some(root) if wants => {
+            if self::free(state, reflection, names, root) && jump_power(state, names, id) > 0.0 {
+                return Next::Jump;
+            }
+            let Some(kept) = state.humanoids.kept.get_mut(&id) else { return Next::Stay };
+            kept
+        }
+        _ => kept,
+    };
     let seat = sit && kept.enabled(SEATED);
     let stand = platform && kept.enabled(PLATFORM_STANDING);
     match kept.state {
@@ -596,6 +671,7 @@ fn go(engine: &Rc<Engine>, names: &Names, id: InstanceId, frame: &Frame, to: u8)
                 crate::lua::instance::set_property(engine, id, switch, Value::Bool(false));
             }
         }
+        jump_taken(engine, names, id);
         if to == DEAD {
             let holder = {
                 let state = engine.state.borrow();
@@ -617,6 +693,26 @@ fn go(engine: &Rc<Engine>, names: &Names, id: InstanceId, frame: &Frame, to: u8)
     if to == DEAD && frame.server && !frame.copied {
         crate::services::players::humanoid_died(&mut state, id);
     }
+}
+
+/// MoveDirection set to none, with its Changed (MoveTo and a new WalkToPoint leave it so).
+fn moved_none(state: &mut State, reflection: &Reflection, names: &Names, id: InstanceId) {
+    state.dom.exchange(id, names.move_direction, frame::vector_value(Vec3::ZERO));
+    core::fire_computed_changed(state, reflection, id, names.move_direction);
+}
+
+/// Jump back to false at a move to another state (Changed when it was set).
+fn jump_taken(engine: &Engine, names: &Names, id: InstanceId) {
+    let set = engine.state.borrow().humanoids.kept.get(&id).is_some_and(|kept| kept.jump);
+    if set {
+        crate::lua::instance::set_property(engine, id, names.jump, Value::Bool(false));
+    }
+}
+
+/// What a Humanoid jumps with: JumpPower with UseJumpPower, else JumpHeight.
+fn jump_power(state: &State, names: &Names, id: InstanceId) -> f64 {
+    let with_power = state.dom.boolean(id, names.use_jump_power) != Some(false);
+    state.dom.number(id, if with_power { names.jump_power } else { names.jump_height }).unwrap_or(0.0)
 }
 
 /// The state as a loopback run's server sends it to its client (NetworkHumanoidState, which no script reads and no Changed names).
@@ -645,14 +741,20 @@ fn target(state: &State, names: &Names, id: InstanceId, part: Option<InstanceId>
     })
 }
 
-/// A walk starts, or its clock starts over, at what WalkToPoint and WalkToPart say.
+/// A walk starts, or its clock starts over, at what WalkToPoint and WalkToPart say; MoveDirection goes.
 fn start_walk(state: &mut State, reflection: &Reflection, names: &Names, id: InstanceId) {
     listed(state, reflection, names, id);
     let root = root_of(state, reflection, names, id);
     let humanoids = &mut state.humanoids;
-    humanoids.kept.entry(id).or_default().walk = Some(Walk { time: 0.0, root });
+    let kept = humanoids.kept.entry(id).or_default();
+    kept.walk = Some(Walk { time: 0.0, root });
+    // (and no MoveDirection: Changed after WalkToPoint's)
+    let moving = std::mem::take(&mut kept.moving);
     humanoids.walking.retain(|&(_, walker)| walker != id);
     humanoids.walking.extend(root.map(|root| (root, id)));
+    if moving {
+        moved_none(state, reflection, names, id);
+    }
 }
 
 fn end_walk(state: &mut State, id: InstanceId) {
@@ -826,6 +928,86 @@ fn move_to(lua: &Lua, engine: &Rc<Engine>, names: &Names, id: InstanceId, args: 
     Ok(none())
 }
 
+/// Humanoid:Move (module documentation). Its arguments were checked as a client checks them (lua/arguments.rs CHECKED_STAND_INS): a
+/// Vector3 or a text of three parts or more, and a switch.
+fn move_in(lua: &Lua, engine: &Rc<Engine>, names: &Names, id: InstanceId, args: &Args) -> Ret {
+    let direction = match args.get(1) {
+        LuaValue::String(text) => {
+            let bytes = text.as_bytes();
+            let mut parts = bytes.split(|byte| matches!(byte, b',' | b';')).map(|part| convert::leading_number(part).unwrap_or(0.0) as f32);
+            Vec3::new(parts.next().unwrap_or(0.0), parts.next().unwrap_or(0.0), parts.next().unwrap_or(0.0))
+        }
+        other => super::vector_arg(other).unwrap_or(Vec3::ZERO),
+    };
+    let relative = match args.get(2) {
+        LuaValue::Boolean(on) => *on,
+        LuaValue::Integer(number) => *number != 0,
+        LuaValue::Number(number) => *number != 0.0,
+        LuaValue::String(text) => text.as_bytes().eq_ignore_ascii_case(b"true"),
+        _ => false,
+    };
+    // (a walk under way ends without an event)
+    if direction != Vec3::ZERO {
+        end_walk(&mut engine.state.borrow_mut(), id);
+    }
+    let camera = if relative { camera::current(engine) } else { None };
+    let reflection = &engine.reflection;
+    let walks = {
+        let hooks = engine.hooks.borrow();
+        let mut state = engine.state.borrow_mut();
+        let state = &mut *state;
+        if !crate::services::in_data_model(state, id) {
+            return Ok(none());
+        }
+        let turned = match camera {
+            Some(camera) => {
+                let at = frame::affine_of(state.dom.raw_get(camera, names.cframe));
+                // (the look as the rotation turns -z: a zero entry reads 0, not -0)
+                camera_turned(Vec3::from(at.matrix3 * glam::Vec3A::NEG_Z), direction)
+            }
+            None => direction,
+        };
+        let moved = walk_direction(turned);
+        core::raw_set(state, reflection, &hooks, id, names.move_direction, frame::vector_value(moved));
+        state.humanoids.kept.entry(id).or_default().moving = moved != Vec3::ZERO;
+        // (a root free to move would walk that way)
+        moved != Vec3::ZERO
+            && in_workspace(state, reflection, names, id)
+            && root_of(state, reflection, names, id).is_some_and(|root| state.humanoids.kept.get(&id).is_some_and(|kept| kept.owned) || free(state, reflection, names, root))
+    };
+    if walks && !crate::loopback::is_copy(engine, id) {
+        engine.missing(Some(lua), "Humanoid", "Move (the walk)");
+    }
+    Ok(none())
+}
+
+/// The MoveDirection a Move in `direction` leaves: none for a NaN or an infinite component, else each component held to ±1e6 and
+/// the unit of that in float32, none at a squared length of 1e-5 or less.
+fn walk_direction(direction: Vec3) -> Vec3 {
+    if !direction.is_finite() {
+        return Vec3::ZERO;
+    }
+    let held = direction.clamp(Vec3::splat(-MOVE_LIMIT), Vec3::splat(MOVE_LIMIT));
+    // (in this order, as the client sums it)
+    let squared = held.x * held.x + held.y * held.y + held.z * held.z;
+    if squared <= MOVE_DEAD {
+        return Vec3::ZERO;
+    }
+    held * (1.0 / squared.sqrt())
+}
+
+/// A direction relative to a camera that looks along `look`: x to the right of the look flattened to the ground, -z along it, y
+/// dropped; none when the look is straight up or down.
+fn camera_turned(look: Vec3, direction: Vec3) -> Vec3 {
+    let squared = look.x * look.x + look.z * look.z;
+    if squared <= 0.0 {
+        return Vec3::ZERO;
+    }
+    let unit = 1.0 / squared.sqrt();
+    let (x, z) = (look.x * unit, look.z * unit);
+    Vec3::new(-z * direction.x + x * -direction.z, 0.0, x * direction.x + z * -direction.z)
+}
+
 /// Charges what a call spends on a Humanoid outside the Workspace, or in it.
 fn charge(engine: &Engine, names: &Names, id: InstanceId, [loose, placed]: [f64; 2]) {
     let state = engine.state.borrow();
@@ -908,13 +1090,36 @@ pub(super) fn install(engine: &Rc<Engine>) {
         }
         move_to(lua, engine, &n, id, args)
     }));
-    add("Move", method(move |lua, engine, id, args| {
-        if super::vector_arg(args.get(1)).is_some_and(|direction| direction != Vec3::ZERO) {
-            end_walk(&mut engine.state.borrow_mut(), id);
-        }
-        engine.missing(Some(lua), "Humanoid", "Move");
-        Ok(none())
-    }));
+    let n = names.clone();
+    add("Move", method(move |lua, engine, id, args| move_in(lua, engine, &n, id, args)));
+    // (the deprecated limbs read the rig; a write is cast and kept nowhere)
+    for (text, leg) in [("Torso", None), ("LeftLeg", Some((&b"Left Leg"[..], &b"LeftUpperLeg"[..]))), ("RightLeg", Some((&b"Right Leg"[..], &b"RightUpperLeg"[..])))] {
+        let Some(name) = reflection.name_id(text) else { continue };
+        let n = names.clone();
+        behaviors.add_getter(humanoid, name, getter(move |lua, engine, id| {
+            let part = {
+                let state = engine.state.borrow();
+                match leg {
+                    None => root_of(&state, &engine.reflection, &n, id),
+                    Some((r6, r15)) => state.dom.at(id).parent.and_then(|holder| {
+                        let rig = state.dom.raw_get(id, n.rig_type).and_then(Value::as_enum);
+                        part_named(&state, &engine.reflection, &n, holder, if rig.is_some() && rig == n.r15 { r15 } else { r6 })
+                    }),
+                }
+            };
+            match part {
+                Some(part) => Ok(instance_value(lua, engine, part)?),
+                None => Ok(LuaValue::Nil),
+            }
+        }));
+        behaviors.add_setter(humanoid, name, Rc::new(move |lua, engine, id, value| {
+            let class = engine.state.borrow().dom.at(id).class;
+            if let Some(info) = engine.reflection.class_property(class, name).cloned() {
+                convert::coerce(lua, engine, &info, &value)?;
+            }
+            Ok(())
+        }));
+    }
     if let Some(root) = reflection.name_id("RootPart") {
         let n = names.clone();
         behaviors.add_getter(humanoid, root, getter(move |lua, engine, id| {
@@ -929,7 +1134,7 @@ pub(super) fn install(engine: &Rc<Engine>) {
 
     let mut hooks = engine.hooks.borrow_mut();
     let edit = engine.options.edit_mode();
-    let watched = [names.cframe, K::Health as NameId, K::MaxHealth as NameId, K::WalkToPoint as NameId];
+    let watched = [names.cframe, K::Health as NameId, K::MaxHealth as NameId, K::WalkToPoint as NameId, names.jump];
     hooks.add_property_hook_for(&watched, Box::new(move |state, id, name| property_changed(state, &reflection, &names, id, name, edit)));
     hooks.instance_freed.push(Box::new(|state, id| {
         let humanoids = &mut state.humanoids;
@@ -940,8 +1145,8 @@ pub(super) fn install(engine: &Rc<Engine>) {
     }));
 }
 
-/// A property changed: Health and MaxHealth fire HealthChanged, a script's move of a walking root ends its walk, and a WalkToPoint
-/// starts one.
+/// A property changed: Health and MaxHealth fire HealthChanged, a script's move of a walking root ends its walk, a WalkToPoint
+/// starts one and leaves no MoveDirection, and Jump is kept for the step.
 fn property_changed(state: &mut State, reflection: &Reflection, names: &Names, id: InstanceId, name: NameId, edit: bool) {
     if name == names.cframe {
         if !state.humanoids.walking.is_empty() && !state.quiet_write {
@@ -952,6 +1157,13 @@ fn property_changed(state: &mut State, reflection: &Reflection, names: &Names, i
         }
         return;
     }
+    if name == names.jump {
+        if state.dom.at(id).class == names.humanoid {
+            let on = state.dom.boolean(id, name) == Some(true);
+            state.humanoids.kept.entry(id).or_default().jump = on;
+        }
+        return;
+    }
     let health = name == K::Health as NameId;
     let max = name == K::MaxHealth as NameId;
     let point = name == K::WalkToPoint as NameId;
@@ -959,8 +1171,13 @@ fn property_changed(state: &mut State, reflection: &Reflection, names: &Names, i
         return;
     }
     if point {
+        // (a new point leaves no MoveDirection, its Changed after WalkToPoint's; the point it holds written again does too in a
+        // client, which no hook here sees: WALKTOPOINT-SAME-MOVEDIRECTION)
         if !edit {
             start_walk(state, reflection, names, id);
+        } else if let Some(kept) = state.humanoids.kept.get_mut(&id).filter(|kept| kept.moving) {
+            kept.moving = false;
+            moved_none(state, reflection, names, id);
         }
         return;
     }

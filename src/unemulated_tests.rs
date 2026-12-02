@@ -298,8 +298,8 @@ end
 }
 
 /// Methods the engine registered as doing nothing where a client does something a script can see report themselves now (a
-/// stub in the engine's Luau, at the script's line, not the stub's; one in Rust), and the list orders the most used first,
-/// then by member
+/// stub in the engine's Luau, at the script's line, not the stub's), and the list orders the most used first, then by member;
+/// Humanoid:Move is emulated (world/humanoid.rs: a loose Humanoid's changes nothing) and reports nothing
 #[test]
 fn stubs_that_do_nothing_report_themselves() {
     let summary = run_harness(
@@ -323,7 +323,6 @@ end
         summary["unemulated"],
         json!([
             { "member": "Humanoid.ApplyDescription", "count": 1, "first": at(4) },
-            { "member": "Humanoid.Move", "count": 1, "first": at(3) },
             { "member": "MarketplaceService.PromptProductPurchase", "count": 1, "first": at(9) },
             { "member": "Stats.GetTotalMemoryUsageMb", "count": 1, "first": at(8) },
         ])

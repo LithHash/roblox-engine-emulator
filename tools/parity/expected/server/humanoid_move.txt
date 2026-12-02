@@ -1,0 +1,169 @@
+# engine: Roblox Studio 0.747.0.7471481, the server of a headless play session (a Script in ServerScriptService, script identity 2; Workspace.SignalBehavior Deferred)
+# captured: 2026-12-01
+argument none error Argument 1 missing or nil 0 0 0
+argument nil error Argument 1 missing or nil 0 0 0
+argument str error Unable to cast string to Vector3 0 0 0
+argument num error Unable to cast double to Vector3 0 0 0
+argument table error Unable to cast Array to Vector3 0 0 0
+argument instance error Unable to cast Instance to Vector3 0 0 0
+argument cframe error Unable to cast CoordinateFrame to Vector3 0 0 0
+argument vector2 error Unable to cast Vector2 to Vector3 0 0 0
+argument bool error Unable to cast bool to Vector3 0 0 0
+argument text3 ok 0 0 0 -1
+argument text3 semi ok 0 0.600000024 0 0.800000012
+argument text words ok 0 0 0 0
+argument text2 error Unable to cast string to Vector3 0 0 0
+argument text4 ok 0 1 0 0
+argument text spaced ok 0 0.600000024 0 0.800000012
+argument vector3int16 error Unable to cast Vector3int16 to Vector3 0 0 0
+argument unit ok 0 1 0 0
+argument unit nil ok 0 1 0 0
+argument unit true ok 0 -4.37113883e-08 0 -1
+argument unit false ok 0 1 0 0
+argument unit 5 ok 0 -4.37113883e-08 0 -1
+argument unit 0 ok 0 1 0 0
+argument unit x error Unable to cast string to bool 0 0 0
+argument unit true text ok 0 -4.37113883e-08 0 -1
+argument unit TRUE text ok 0 -4.37113883e-08 0 -1
+argument unit false text ok 0 1 0 0
+argument unit 1 text error Unable to cast string to bool 0 0 0
+argument unit table error Unable to cast Array to bool 0 0 0
+argument unit vector error Unable to cast Vector3 to bool 0 0 0
+argument bad both error Unable to cast Array to bool 0 0 0
+argument nil true error Argument 1 missing or nil 0 0 0
+argument unit true extra ok 0 -4.37113883e-08 0 -1
+argument cyclic error tables cannot be cyclic 0 0 0
+self error Expected ':' not '.' calling member function Move ok 
+write error Unable to assign property MoveDirection. Property is read only
+where loose 0 0 0
+where model in nil 0 0 0
+where workspace 0 0 -1
+where model in storage 0 0 -1
+where storage itself 0 0 -1
+where world model in storage 0 0 -1
+where camera 0 0 -1
+where part in workspace 0 0 -1
+moved in and out 0 0 0 0 0 1
+unit rootless 1 0 0 -> 1 0 0
+unit rootless 2 0 0 -> 1 0 0
+unit rootless 0.5 0 0 -> 1 0 0
+unit rootless 0 1 0 -> 0 1 0
+unit rootless 0 -3 0 -> 0 -1 0
+unit rootless 3 0 4 -> 0.600000024 0 0.800000012
+unit rootless 3 5 4 -> 0.424264073 0.707106829 0.565685451
+unit rootless 0.600000024 0.699999988 0.800000012 -> 0.49153918 0.573462367 0.655385554
+unit rootless 0.100000001 0.200000003 0.300000012 -> 0.267261237 0.534522474 0.801783681
+unit rootless -1 0 0 -> -1 0 0
+unit rootless 0 0 -0.999000013 -> 0 0 -1
+unit rootless 0 0 0 -> 0 0 0
+unit rootless -0 0 0 -> 0 0 0
+unit rootless 0.00100000005 0 0 -> 0 0 0
+unit rootless 0.0031620001 0 0 -> 0 0 0
+unit rootless 0.00316229998 0 0 -> 1 0 0
+unit rootless 0 0.00316229998 0 -> 0 1 0
+unit rootless 9.99999968e-21 0 0 -> 0 0 0
+unit rootless nan 0 0 -> 0 0 0
+unit rootless inf 0 0 -> 0 0 0
+unit rootless -inf 0 1 -> 0 0 0
+unit rootless 1000000 0 1 -> 1 0 9.99999997e-07
+unit rootless 2000000 0 1 -> 1 0 9.99999997e-07
+unit rootless 2000000 666666.688 0 -> 0.832050264 0.554700196 0
+unit rootless 4000000 1333333.38 0 -> 0.707106829 0.707106829 0
+unit rootless 1.00000002e+30 0.00100000005 0 -> 1 1.00000008e-09 0
+unit rootless 3.00000001e+38 9.99999968e-21 0 -> 1 9.99999989e-27 0
+unit rootless 15.6015015 26.5823364 -24.206543 -> 0.398082435 0.678265572 -0.617645681
+unit anchored 1 0 0 -> 1 0 0
+unit anchored 2 0 0 -> 1 0 0
+unit anchored 0.5 0 0 -> 1 0 0
+unit anchored 0 1 0 -> 0 1 0
+unit anchored 0 -3 0 -> 0 -1 0
+unit anchored 3 0 4 -> 0.600000024 0 0.800000012
+unit anchored 3 5 4 -> 0.424264073 0.707106829 0.565685451
+unit anchored 0.600000024 0.699999988 0.800000012 -> 0.49153918 0.573462367 0.655385554
+unit anchored 0.100000001 0.200000003 0.300000012 -> 0.267261237 0.534522474 0.801783681
+unit anchored -1 0 0 -> -1 0 0
+unit anchored 0 0 -0.999000013 -> 0 0 -1
+unit anchored 0 0 0 -> 0 0 0
+unit anchored -0 0 0 -> 0 0 0
+unit anchored 0.00100000005 0 0 -> 0 0 0
+unit anchored 0.0031620001 0 0 -> 0 0 0
+unit anchored 0.00316229998 0 0 -> 1 0 0
+unit anchored 0 0.00316229998 0 -> 0 1 0
+unit anchored 9.99999968e-21 0 0 -> 0 0 0
+unit anchored nan 0 0 -> 0 0 0
+unit anchored inf 0 0 -> 0 0 0
+unit anchored -inf 0 1 -> 0 0 0
+unit anchored 1000000 0 1 -> 1 0 9.99999997e-07
+unit anchored 2000000 0 1 -> 1 0 9.99999997e-07
+unit anchored 2000000 666666.688 0 -> 0.832050264 0.554700196 0
+unit anchored 4000000 1333333.38 0 -> 0.707106829 0.707106829 0
+unit anchored 1.00000002e+30 0.00100000005 0 -> 1 1.00000008e-09 0
+unit anchored 3.00000001e+38 9.99999968e-21 0 -> 1 9.99999989e-27 0
+unit anchored 15.6015015 26.5823364 -24.206543 -> 0.398082435 0.678265572 -0.617645681
+unit free 1 0 0 -> 1 0 0
+unit free 2 0 0 -> 1 0 0
+unit free 0.5 0 0 -> 1 0 0
+unit free 0 1 0 -> 0 1 0
+unit free 0 -3 0 -> 0 -1 0
+unit free 3 0 4 -> 0.600000024 0 0.800000012
+unit free 3 5 4 -> 0.424264073 0.707106829 0.565685451
+unit free 0.600000024 0.699999988 0.800000012 -> 0.49153918 0.573462367 0.655385554
+unit free 0.100000001 0.200000003 0.300000012 -> 0.267261237 0.534522474 0.801783681
+unit free -1 0 0 -> -1 0 0
+unit free 0 0 -0.999000013 -> 0 0 -1
+unit free 0 0 0 -> 0 0 0
+unit free -0 0 0 -> 0 0 0
+unit free 0.00100000005 0 0 -> 0 0 0
+unit free 0.0031620001 0 0 -> 0 0 0
+unit free 0.00316229998 0 0 -> 1 0 0
+unit free 0 0.00316229998 0 -> 0 1 0
+unit free 9.99999968e-21 0 0 -> 0 0 0
+unit free nan 0 0 -> 0 0 0
+unit free inf 0 0 -> 0 0 0
+unit free -inf 0 1 -> 0 0 0
+unit free 1000000 0 1 -> 1 0 9.99999997e-07
+unit free 2000000 0 1 -> 1 0 9.99999997e-07
+unit free 2000000 666666.688 0 -> 0.832050264 0.554700196 0
+unit free 4000000 1333333.38 0 -> 0.707106829 0.707106829 0
+unit free 1.00000002e+30 0.00100000005 0 -> 1 1.00000008e-09 0
+unit free 3.00000001e+38 9.99999968e-21 0 -> 1 9.99999989e-27 0
+unit free 15.6015015 26.5823364 -24.206543 -> 0.398082435 0.678265572 -0.617645681
+unit last bit 1 1 0 -> 0.707106829 0.707106829 0
+unit last bit 1000 0 1 -> 0.999999583 0 0.000999999582
+relative turned -1 0 4.37113883e-08 | -4.37113883e-08 0 -1 | 0 0 0 | -1 0 4.37113883e-08 | 0 0 0
+relative tilted -0.5 0 -0.866025388 | 0.866025388 0 -0.5 | 0 0 0 | -0.5 0 -0.866025388 | 0 0 0
+relative down 0 0 1 | -1 0 0 | 0 0 0 | 0 0 1 | 0 0 0
+relative up 0 0 1 | -1 0 0 | 0 0 0 | 0 0 1 | 0 0 0
+relative rolled 0 0 -1 | 1 0 0 | 0 0 0 | 0 0 -1 | 0 0 0
+relative upside 0 0 -1 | 1 0 0 | 0 0 0 | 0 0 -1 | 0 0 0
+relative nearly down 0 0 -1 | 1 0 0 | 0 0 0 | 0 0 -1 | 0 0 0
+relative straight down 0 0 0 | 0 0 0 | 0 0 0 | 0 0 0 | 0 0 0
+relative lookat down 0 0 0 | 0 0 0 | 0 0 0 | 0 0 0 | 0 0 0
+another camera 0 0 -1
+step move | 1 0 0 | f0 MoveDirection=1 0 0 | 1 0 0
+step held | 1 0 0 | f0 MoveDirection=1 0 0 | 1 0 0
+step twice in a frame |  | f0 MoveDirection=0 0 1, f0 MoveDirection=0 0 1 | 0 0 1
+step the same twice |  | f0 MoveDirection=1 0 0 | 1 0 0
+step and back |  | f0 MoveDirection=0 0 0, f0 MoveDirection=0 0 0 | 0 0 0
+step nan |  | f0 MoveDirection=1 0 0, f1 MoveDirection=0 0 0 | 0 0 0
+step dead |  | f0 Health=0, f2 MoveDirection=1 0 0 | 1 0 0
+step then killed |  | f0 MoveDirection=1 0 0, f0 Health=0 | 1 0 0
+step evaluate off |  | f0 EvaluateStateMachine=false, f0 MoveDirection=1 0 0 | 1 0 0
+step seated |  | f0 Sit=true, f2 MoveDirection=1 0 0 | 1 0 0
+step walkspeed 0 |  | f0 WalkSpeed=0, f0 MoveDirection=1 0 0 | 1 0 0
+step cloned | 0 0 0 | f0 MoveDirection=1 0 0 | 1 0 0
+step out and in | 1 0 0 | f0 MoveDirection=1 0 0 | 1 0 0
+step moveto |  | f0 MoveDirection=0 0 0, f0 WalkToPoint=0 0 0, f0 MoveDirection=0 0 0 | 0 0 0
+step moveto here |  | f0 MoveDirection=0 0 0, f0 WalkToPoint=1720 50 1500, f0 MoveDirection=0 0 0, f0 MoveToFinished true | 0 0 0
+step moveto a part |  | f0 MoveDirection=0 0 0, f0 WalkToPart=Terrain, f0 WalkToPoint=0 0 0, f0 MoveDirection=0 0 0 | 0 0 0
+step moveto refused |  | f0 MoveDirection=1 0 0 | 1 0 0
+step moveto outside |  | f0 MoveDirection=0 0 0, f0 WalkToPoint=0 0 0, f0 MoveDirection=0 0 0 | 0 0 0
+step moveto then move |  | f0 WalkToPoint=1910 50 1500, f1 MoveDirection=1 0 0 | 1 0 0
+step move zero while walking |  | f0 WalkToPoint=1950 50 1500 | 0 0 0
+step walktopoint |  | f0 MoveDirection=0 0 0, f0 WalkToPoint=5 0 0, f0 MoveDirection=0 0 0 | 0 0 0
+step walktopoint the same |  | f0 MoveDirection=0 0 0, f0 MoveDirection=0 0 0 | 0 0 0
+step walktopoint refused |  | f0 MoveDirection=1 0 0 | 1 0 0
+step walktopart |  | f0 MoveDirection=1 0 0, f0 WalkToPart=HumanoidRootPart | 1 0 0
+step jump sit health |  | f0 MoveDirection=1 0 0, f0 Jump=true, f0 Sit=true, f0 Health=50, f0 Jump=false | 1 0 0
+step relative camera turned after |  | f0 MoveDirection=-1 0 4.37113883e-08 | -1 0 4.37113883e-08
+walktopoint refused message error Unable to assign property WalkToPoint. Vector3 expected, got number

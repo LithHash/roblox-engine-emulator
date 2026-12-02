@@ -1,0 +1,7 @@
+<roblox version="4">
+	<Item class="Workspace" referent="Workspace"><Properties>
+		<token name="SignalBehavior">2</token>
+		<bool name="StreamingEnabled">false</bool>
+	</Properties></Item>
+	<Item class="Players" referent="Players"><Properties><bool name="CharacterAutoLoads">false</bool></Properties></Item>
+</roblox>

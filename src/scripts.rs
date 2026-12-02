@@ -3,7 +3,10 @@
 //! rounds in docs/engine.md "Script starts and stops").
 //!
 //! - **Where a script runs.** On a client a LocalScript runs under ReplicatedFirst, the local player's PlayerGui, Backpack and
-//!   PlayerScripts, and the local player's character; a Script whose RunContext is Client anywhere in the DataModel (StarterGui
+//!   PlayerScripts, and the local player's character while that is in the DataModel (a respawn's removal of the old character
+//!   stops its LocalScripts at once, though Character still names it then: their Heartbeat handlers stop and a later bind of
+//!   their action names calls none of their handlers; parity-backlog probe/rur-U16, two sessions); a Script whose RunContext is
+//!   Client anywhere in the DataModel (StarterGui
 //!   and StarterPack too). On a server a Script whose RunContext is Legacy runs under the Workspace, ServerScriptService and a
 //!   player's PlayerGui and Backpack; one whose RunContext is Server anywhere in the DataModel (ServerStorage too). Nothing else
 //!   runs: a ModuleScript, a LocalScript or Client Script on a server, a Legacy or Server Script on a client.
@@ -300,9 +303,12 @@ fn located(state: &State, script: InstanceId, above: Option<(InstanceId, &[Insta
     let mut at = if root == Some(script) { chain.first().copied() } else { state.dom.at(script).parent };
     let mut in_chain = root == Some(script);
     let mut index = 0;
+    // (a container counts while it is in the DataModel: the local player's old character, taken out by a respawn, stops its
+    // LocalScripts though Character still names it at the removal)
+    let mut contained = false;
     while let Some(node) = at {
         if node == game {
-            return need == Need::Anywhere;
+            return contained || need == Need::Anywhere;
         }
         let parent = if in_chain {
             chain.get(index + 1).copied()
@@ -311,9 +317,7 @@ fn located(state: &State, script: InstanceId, above: Option<(InstanceId, &[Insta
         } else {
             state.dom.at(node).parent
         };
-        if runs_under(node, parent) {
-            return true;
-        }
+        contained = contained || runs_under(node, parent);
         if in_chain {
             index += 1;
         } else if root == Some(node) {

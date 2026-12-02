@@ -7,8 +7,8 @@
 //! - **Reach.** From an instance up: at each ancestor (the instance itself first), its first StyleLink child; when that link's
 //!   StyleSheet is set and in the DataModel, that sheet alone styles the instance (a further link does not fill in what it
 //!   leaves), else the walk goes on up (a later sibling link is never looked at). The link's parent is the scope root. Only an
-//!   instance in the DataModel under the Workspace, StarterGui, Lighting or Players is styled, and only a class with styled
-//!   properties (cast.rs).
+//!   instance in the DataModel under the Workspace, StarterGui, Lighting, Players or CoreGui is styled (CoreGui: a client at
+//!   identity 8 and Studio's edit session, style_edit_places), and only a class with styled properties (cast.rs).
 //! - **The cascade.** A sheet's derived sheets first, in derive order, each its own derives first and each once (a cycle and a
 //!   sheet outside the DataModel are left out), then its own rules; each rule followed by its nested rules, depth-first. For each
 //!   property the last matching rule that sets it with a value that casts wins (no specificity); a value that does not cast

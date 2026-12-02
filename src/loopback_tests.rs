@@ -1196,6 +1196,81 @@ fn a_rojo_place_boots_its_run_context_scripts_where_a_session_does() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A respawn on the client, as a 0.747 client has it (parity-backlog probe/rur-U16, three sessions, Immediate and Deferred): the
+/// removal of the old character stops its LocalScripts at once (Character still names it then): their Heartbeat handlers stop and
+/// the new character script's bind of their action name calls none of their handlers; and CharacterAdded's handlers run before
+/// the new character's LocalScripts start. Before, the old ones ran on (taking two Cancels at that bind) past the old model's
+/// destroy a second later, and the new ones started first.
+#[test]
+fn a_respawn_stops_the_old_characters_local_scripts() {
+    let root = scratch("respawn-scripts");
+    let write = |path: &str, text: &str| {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    write(
+        "c/StarterCharacterScripts/L.client.luau",
+        r#"local Me = game:GetService("Players").LocalPlayer
+local N = (Me:GetAttribute("N") or 0) + 1
+Me:SetAttribute("N", N)
+Me:SetAttribute("Seq", (Me:GetAttribute("Seq") or "") .. "S" .. N)
+game:GetService("RunService").Heartbeat:Connect(function()
+	Me:SetAttribute("Beat" .. N, (Me:GetAttribute("Beat" .. N) or 0) + 1)
+end)
+game:GetService("ContextActionService"):BindAction("CharAct", function(_, State)
+	print("handler", N, State.Name)
+	return Enum.ContextActionResult.Sink
+end, false, Enum.KeyCode.E)
+print("bound", N)
+"#,
+    );
+    write(
+        "c/ServerScriptService/Respawn.server.luau",
+        r#"local Players = game:GetService("Players")
+Players.CharacterAutoLoads = false
+local Player = Players:GetPlayers()[1] or Players.PlayerAdded:Wait()
+Player.CanLoadCharacterAppearance = false
+for _ = 1, 3 do
+	Player:LoadCharacter()
+	task.wait(0.5)
+end
+"#,
+    );
+    write(
+        "c/StarterPlayerScripts/Watch.client.luau",
+        r#"local Me = game:GetService("Players").LocalPlayer
+Me.CharacterAdded:Connect(function()
+	Me:SetAttribute("Seq", (Me:GetAttribute("Seq") or "") .. "A")
+end)
+task.wait(1.7)
+local Before = { Me:GetAttribute("Beat1"), Me:GetAttribute("Beat2"), Me:GetAttribute("Beat3") }
+task.wait(0.3)
+print("old ones stopped", Me:GetAttribute("Beat1") == Before[1], Me:GetAttribute("Beat2") == Before[2], "new one runs", Me:GetAttribute("Beat3") ~= Before[3])
+print("order", Me:GetAttribute("Seq"))
+"#,
+    );
+    write(
+        "default.project.json",
+        r#"{"name": "Respawn", "tree": {"$className": "DataModel",
+            "StarterPlayer": {"StarterPlayerScripts": {"$path": "c/StarterPlayerScripts"}, "StarterCharacterScripts": {"$path": "c/StarterCharacterScripts"}},
+            "ServerScriptService": {"$path": "c/ServerScriptService"}}}"#,
+    );
+    let project = root.join("default.project.json").to_string_lossy().into_owned();
+    let words: Vec<String> = ["--rojo", &project, "--seconds", "2.5", "--run-context", "loopback"].iter().map(|s| s.to_string()).collect();
+    let summary = run::run_only(&run::parse(&words, false).unwrap(), &Host::default()).unwrap();
+    let lines = lines(&summary);
+    assert_eq!(summary["status"], "ok", "{lines:?}");
+    for n in 1..=3 {
+        assert!(has(&lines, &format!("client print: bound {n}")), "{lines:?}");
+    }
+    assert!(!lines.iter().any(|line| line.contains("print: handler")), "{lines:?}");
+    assert!(has(&lines, "client print: old ones stopped true true new one runs true"), "{lines:?}");
+    // (each respawn's CharacterAdded handler, then its character's script)
+    assert!(lines.iter().any(|line| line.starts_with("client print: order ") && line.ends_with("AS2AS3")), "{lines:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A Rojo project with no harness, each file a Client Script (`C`, `A`, `Inside`; `init` makes its folder one), a LocalScript
 /// (`L`) or the ScreenGui `Gui`, `G1` or `G2`'s: the full names of the scripts the client starts, in order, before the spawn
 fn boot_order(name: &str, files: &[&str]) -> Vec<String> {

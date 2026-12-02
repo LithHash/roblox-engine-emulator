@@ -1,3 +1,5 @@
+For physics, run `node tools/physics/run.mjs` to score the scenarios and see the capture, explain and timing commands.
+
 # Agent guide
 
 Instructions for AI coding agents working in this repository; humans may find them useful too. `CLAUDE.md` imports this file.

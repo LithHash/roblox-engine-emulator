@@ -992,5 +992,19 @@
 			"line": "large friction ",
 			"why": "a ball socket's MaxFrictionTorque on an R15 rig a description scales: ree scales the unscaled body's torque by the volume of the socket's part, which matches a client's own computation (from the part's mass, not measured further) to two float steps (CHAR-DESCRIPTION-FRICTION); the default description's torques are as measured (rigs.luau DEFAULT_FRICTION)"
 		}
+	],
+	"humanoid_move": [
+		{
+			"line": "unit last bit 1 1 0 ",
+			"why": "a running engine's unit of a Move direction is one or two bits off a float32 unit (1/sqrt of the squared length times each component) in about 1 direction of 25, (1, 1, 0) among them; no rsqrt or double form tried matches more; open as MOVE-UNIT-LAST-BIT"
+		},
+		{
+			"line": "unit last bit 1000 0 1 ",
+			"why": "a running engine's unit of a Move direction is one or two bits off a float32 unit (1/sqrt of the squared length times each component) in about 1 direction of 25, (1, 1, 0) among them; no rsqrt or double form tried matches more; open as MOVE-UNIT-LAST-BIT"
+		},
+		{
+			"line": "step walktopoint the same ",
+			"why": "a WalkToPoint written the point it already holds leaves MoveDirection none in a client (as a new point and MoveTo do); ree's write that changes nothing reaches no hook of the Humanoid's, and a setter for it doubled a WalkToPoint write's cost: open as WALKTOPOINT-SAME-MOVEDIRECTION"
+		}
 	]
 }

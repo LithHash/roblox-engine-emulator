@@ -465,6 +465,52 @@ fn a_layer_reads_styled_values_and_hears_them_change() {
     assert_eq!(super::styled(&engine.state.borrow(), frame, name).map(|_| ()), None);
 }
 
+/// A GUI in CoreGui is styled as one under the Workspace is, and one in ReplicatedStorage is not (a 0.747 playing client at
+/// identity 8 and Studio 0.749's edit session alike, where a story host mounts a story: tools/parity/probes/style_edit_places.luau).
+/// A game script has no CoreGui: engine code makes it and moves the first GUI into it.
+#[test]
+fn a_gui_in_core_gui_is_styled() {
+    let (lua, engine) = start_play();
+    let output = run_in(
+        &lua,
+        &engine,
+        r##"
+        local function Case(Name)
+            local Gui = Instance.new("ScreenGui")
+            Gui.Name = Name
+            local Root = Instance.new("Frame")
+            Root.Parent = Gui
+            local Sheet = Instance.new("StyleSheet")
+            Sheet.Parent = Root
+            local Rule = Instance.new("StyleRule")
+            Rule.Selector = ".Box"
+            Rule:SetProperty("BackgroundTransparency", 0.5)
+            Rule.Parent = Sheet
+            local Link = Instance.new("StyleLink")
+            Link.StyleSheet = Sheet
+            Link.Parent = Root
+            local A = Instance.new("Frame")
+            A.Name = Name .. "A"
+            A:AddTag("Box")
+            A.Parent = Root
+            Gui.Parent = game:GetService("ReplicatedStorage")
+        end
+        Case("Core")
+        Case("Stored")
+        "##,
+        0.1,
+    );
+    assert!(output.is_empty(), "{output:?}");
+    let game = engine.world().game;
+    let core = crate::services::studio_view::get(&engine, game, "CoreGui").ok().expect("CoreGui");
+    crate::lua::instance::set_parent(&engine, named(&engine, "Core"), Some(core)).ok().expect("moved");
+    frames(&lua, &engine, 3);
+    let name = crate::K::BackgroundTransparency as crate::NameId;
+    let state = engine.state.borrow();
+    assert_eq!(super::styled(&state, named(&engine, "CoreA"), name).and_then(Value::as_number), Some(0.5));
+    assert_eq!(super::styled(&state, named(&engine, "StoredA"), name).map(|_| ()), None);
+}
+
 /// Steps the engine `frames` frames of 1/60 s
 fn frames(lua: &Lua, engine: &Rc<Engine>, frames: u32) {
     for _ in 0..frames {

@@ -309,3 +309,71 @@ fn the_root_is_found_by_name_and_a_clone_leaves_out_what_is_not_saved() {
     assert_eq!(lines, ["true true false true false false", "false false 0, 0, 0 300 250 true"]);
 }
 
+
+/// Move's direction: none for a NaN or an infinite component or a squared length of 1e-5 or less, each component held to 1e6, a
+/// float32 unit; relative to a camera, x to the right of its flattened look, -z along it, y dropped, none for a vertical look
+#[test]
+fn a_move_direction_is_the_unit_a_client_makes() {
+    use glam::Vec3;
+    let unit = super::walk_direction;
+    assert_eq!(unit(Vec3::new(2.0, 0.0, 0.0)), Vec3::X);
+    assert_eq!(unit(Vec3::new(3.0, 0.0, 4.0)), Vec3::new(0.6, 0.0, 0.8));
+    assert_eq!(unit(Vec3::new(0.0, -3.0, 0.0)), Vec3::NEG_Y);
+    assert_eq!(unit(Vec3::new(0.003162, 0.0, 0.0)), Vec3::ZERO);
+    assert_eq!(unit(Vec3::new(0.0031623, 0.0, 0.0)), Vec3::X);
+    assert_eq!(unit(Vec3::new(f32::NAN, 0.0, 0.0)), Vec3::ZERO);
+    assert_eq!(unit(Vec3::new(f32::INFINITY, 0.0, 0.0)), Vec3::ZERO);
+    // (held to 1e6 each: the y of 1e30 and 0.001 is 0.001 / 1e6)
+    // (the sim: 0.707106829 each, a bit above 1/sqrt 2)
+    let above = f32::from_bits(std::f32::consts::FRAC_1_SQRT_2.to_bits() + 1);
+    assert_eq!(unit(Vec3::new(4e6, 4e6 / 3.0, 0.0)), Vec3::new(above, above, 0.0));
+    assert_eq!(unit(Vec3::new(1e30, 0.001, 0.0)).y.to_bits(), 1.000_000_1e-9_f32.to_bits());
+    let turned = super::camera_turned;
+    // (a quarter turn to the left: forward is -x)
+    let look = Vec3::new(-1.0, 0.0, 4.371_139e-8);
+    assert_eq!(turned(look, Vec3::NEG_Z), look);
+    assert_eq!(turned(look, Vec3::X), Vec3::new(-4.371_139e-8, 0.0, -1.0));
+    assert_eq!(turned(look, Vec3::Y), Vec3::ZERO);
+    assert_eq!(turned(Vec3::NEG_Y, Vec3::NEG_Z), Vec3::ZERO);
+    // (looking down past the vertical, a hair toward +z: forward is +z, and a zero stays +0)
+    let down = turned(Vec3::new(0.0, -1.0, 4.371_139e-8), Vec3::NEG_Z);
+    assert_eq!((down.x.to_bits(), down.z), (0, 1.0));
+}
+
+/// Move sets MoveDirection in the call for a Humanoid in the DataModel, MoveTo and a new WalkToPoint set it to none, a clone starts
+/// without it; a Jump write is taken at the step by a free rig (Jumping, then Freefall, Jump false) and held by an anchored one;
+/// Torso reads the root, the legs the rig's parts, and a write changes nothing
+#[test]
+fn move_jump_and_the_legacy_limbs_read_as_a_client_reads_them() {
+    let lines = lines_of("move", false, r#"
+	local function D(H) return tostring(H.MoveDirection) end
+	local Loose = Instance.new("Humanoid")
+	Loose:Move(Vector3.xAxis)
+	local Placed = Instance.new("Humanoid")
+	Placed.Parent = game:GetService("ReplicatedStorage")
+	Placed:Move(Vector3.new(0, 0, -2))
+	local Clone = Placed:Clone()
+	print(D(Loose), D(Placed), D(Clone))
+	Placed:MoveTo(Vector3.one)
+	local AfterMoveTo = D(Placed)
+	Placed:Move(Vector3.xAxis)
+	Placed.WalkToPoint = Vector3.new(7, 0, 0)
+	print(AfterMoveTo, D(Placed))
+	local Free, FreeModel = Rig(false)
+	local Held = Rig(true)
+	Wait(3)
+	Watch(Free)
+	Free.Jump, Held.Jump = true, true
+	Wait(1)
+	print(table.concat(Log, " "), Free.Jump, Held.Jump, Held:GetState().Name)
+	table.clear(Log)
+	local Left = Instance.new("Part")
+	Left.Name, Left.Parent = "Left Leg", FreeModel
+	Free.Torso = Left
+	print(Free.Torso.Name, Free.LeftLeg == Left, Free.RightLeg, Err(function() Free.LeftLeg = Instance.new("Folder") end))
+"#);
+    assert_eq!(lines[0], "0, 0, 0 0, 0, -1 0, 0, 0");
+    assert_eq!(lines[1], "0, 0, 0 0, 0, 0");
+    assert_eq!(lines[2], "Running(0) StateChanged(Running,Jumping) false true FallingDown");
+    assert!(lines[3].starts_with("HumanoidRootPart true nil ") && lines[3].ends_with("Expected BasePart got Folder for Humanoid.LeftLeg."), "{}", lines[3]);
+}

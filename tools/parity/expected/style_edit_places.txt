@@ -1,0 +1,11 @@
+# engine: Roblox Studio 0.747.0.7471481, an edit session's plugin code (script identity 5; Workspace.SignalBehavior Deferred); 0.749.0.7491426 alike, and a 0.747 headless playing client at identity 8 (PlayerGui for StarterGui)
+# captured: 2026-12-01
+StarterGui color 10,20,30 size 0,40,0,30 corner ok 0,6 rotation 7 query true signals 2
+CoreGui color 10,20,30 size 0,40,0,30 corner ok 0,6 rotation 7 query true signals 2
+CoreGui, sheet in ReplicatedStorage color 10,20,30 size 0,40,0,30 corner ok 0,6 rotation 7 query true signals 2
+CoreGui, link two frames down color 10,20,30 size 0,40,0,30 corner ok 0,6 rotation 7 query true signals 2
+ReplicatedStorage color 163,162,165 size 0,0,0,0 corner error GetStyled: Instance has no active styles, cannot resolve selector '::UICorner' rotation 0 query true signals 0
+out of the DataModel color 163,162,165 size 0,0,0,0 corner error GetStyled: Instance has no active styles, cannot resolve selector '::UICorner' rotation 0 query false signals 0
+moved out of the DataModel color 163,162,165 size 0,0,0,0 corner error GetStyled: Instance has no active styles, cannot resolve selector '::UICorner' rotation 0 query true signals 3
+moved into ReplicatedStorage color 163,162,165 size 0,0,0,0 corner error GetStyled: Instance has no active styles, cannot resolve selector '::UICorner' rotation 0 query true signals 3
+moved back into CoreGui color 10,20,30 size 0,40,0,30 corner ok 0,6 rotation 7 query true signals 4
