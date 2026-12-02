@@ -44,7 +44,7 @@ pub struct Face {
 }
 
 impl Face {
-    fn corners(&self) -> &[u8] {
+    pub(crate) fn corners(&self) -> &[u8] {
         &self.corners[..self.count as usize]
     }
 }
@@ -123,7 +123,7 @@ impl Hull {
         (out, self.vertex_count as usize)
     }
 
-    fn edges(&self) -> &'static [(u8, u8)] {
+    pub(crate) fn edges(&self) -> &'static [(u8, u8)] {
         match self.kind {
             Kind::Wedge => &WEDGE_EDGES,
             Kind::CornerWedge => &CORNER_EDGES,

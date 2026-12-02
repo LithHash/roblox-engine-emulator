@@ -20,6 +20,7 @@
 
 pub mod broadphase;
 pub mod camera;
+pub mod contact;
 pub(crate) mod character_sounds;
 mod convex;
 mod camera_fov;

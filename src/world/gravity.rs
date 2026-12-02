@@ -54,8 +54,8 @@
 //! studs; a CFrame write carries them): the recorder marks a part's motion from the frame physics
 //! first moved it (`physicsFrom`), and a renderer leaves its locked particles behind from there.
 //!
-//! Not modelled: collisions (an assembly with a part that can collide stays where it is, as before; what a step moves fires
-//! touch events: world/touch.rs), Humanoids (a part
+//! Not modelled: collisions (an assembly with a part that can collide stays where it is, as before, unless `--physics on` hands
+//! it to world/contact.rs; what a step moves fires touch events: world/touch.rs), Humanoids (a part
 //! beside one), constraints and body movers under its parts, FallenPartsDestroyHeight; a mesh's own volume and inertia (a
 //! MeshPart weighs and turns as its box); the steps a client adds when a frame runs long (five 1/240 s steps in a slow
 //! first frame) or the 1/120 s ones its adaptive stepping gave a fast thrown part for a while in one session; and a thrown
@@ -74,19 +74,19 @@ use rbx_dom_weak::types::Variant;
 use crate::{ClassId, Engine, Hooks, InstanceId, NameId, Reflection, State, instance as core, reflection::EnumItemId, value::Value};
 
 /// Names and classes, resolved once at install.
-struct Setup {
-    anchored: NameId,
-    can_collide: NameId,
-    cframe: NameId,
-    velocity: NameId,
-    gravity: NameId,
+pub(crate) struct Setup {
+    pub(crate) anchored: NameId,
+    pub(crate) can_collide: NameId,
+    pub(crate) cframe: NameId,
+    pub(crate) velocity: NameId,
+    pub(crate) gravity: NameId,
     streaming: Option<NameId>,
     radius: Option<NameId>,
     character: Option<NameId>,
     primary_part: Option<NameId>,
     focus: Option<NameId>,
     mesh_id: Option<NameId>,
-    size: Option<NameId>,
+    pub(crate) size: Option<NameId>,
     initial_size: Option<NameId>,
     mesh_part: Option<ClassId>,
     base_part: ClassId,
@@ -96,15 +96,25 @@ struct Setup {
     attachment: Option<ClassId>,
     /// Constraint, BodyMover: what pushes an assembly besides gravity
     movers: Vec<ClassId>,
-    assembly_linear: Option<NameId>,
-    assembly_angular: Option<NameId>,
-    rot_velocity: Option<NameId>,
+    pub(crate) assembly_linear: Option<NameId>,
+    pub(crate) assembly_angular: Option<NameId>,
+    pub(crate) rot_velocity: Option<NameId>,
     material: Option<NameId>,
     custom_physical: Option<NameId>,
     massless: Option<NameId>,
     shape: Option<NameId>,
     /// Each Material's density (PhysicalProperties.new(material), as measured: vendor lune-roblox physical_properties.rs)
     densities: FxHashMap<EnumItemId, f32>,
+    /// Each Material's friction, elasticity and their weights, from the same table
+    surfaces: FxHashMap<EnumItemId, [f32; 4]>,
+    /// Contact response is on (`--physics on`, world/contact.rs)
+    pub(crate) contact: bool,
+    pub(crate) collision_group_id: Option<NameId>,
+    /// The constraints that hold what they attach (all but NoCollisionConstraint), and how they name their attachments
+    pub(crate) holding: Vec<ClassId>,
+    pub(crate) attachment0: Option<NameId>,
+    pub(crate) attachment1: Option<NameId>,
+    pub(crate) enabled: Option<NameId>,
     ball: Option<EnumItemId>,
     cylinder: Option<EnumItemId>,
     wedge_shape: Option<EnumItemId>,
@@ -116,14 +126,14 @@ struct Setup {
 /// The free-fall state of one engine (in [`State`]).
 #[derive(Default)]
 pub struct Gravity {
-    setup: Option<Rc<Setup>>,
+    pub(crate) setup: Option<Rc<Setup>>,
     /// Whether the parts already in the Workspace at the first step have been listed
     scanned: bool,
     /// Unanchored parts that entered the Workspace, in order (checked each step)
     loose: Vec<InstanceId>,
     listed: FxHashSet<InstanceId>,
     /// Each falling part's velocity (the parts physics has moved)
-    velocity: FxHashMap<InstanceId, Vec3>,
+    pub(crate) velocity: FxHashMap<InstanceId, Vec3>,
     /// Falling parts something else moved too (a script's CFrame write, a joint carrying them)
     steered: FxHashSet<InstanceId>,
     /// While the step writes its own moves
@@ -133,9 +143,9 @@ pub struct Gravity {
     /// Falling parts whose assembly started about a focus (held to its reach)
     bounded: FxHashSet<InstanceId>,
     /// Each flying part's spin (world, rad/s), its assembly's
-    spin: FxHashMap<InstanceId, Vec3>,
+    pub(crate) spin: FxHashMap<InstanceId, Vec3>,
     /// Impulses applied since the last step, by part: linear (ApplyImpulse) and angular
-    impulses: FxHashMap<InstanceId, (Vec3, Vec3)>,
+    pub(crate) impulses: FxHashMap<InstanceId, (Vec3, Vec3)>,
     /// Each part's own motion, as a client's physics body keeps it: the velocity of its position and the spin. A velocity write
     /// sets its assembly root's ([`assign`]), a simulation step each part's it moves ([`fly`]); none reads zero. An assembly reads its
     /// motion from its root's, so a part that leaves its root's assembly, or becomes its assembly's root, takes what its own body
@@ -212,7 +222,22 @@ pub fn install(engine: &Rc<Engine>) {
         custom_physical: name("CustomPhysicalProperties"),
         massless: name("Massless"),
         shape: name("Shape"),
-        densities: DENSITIES.iter().filter_map(|&(material, density)| reflection.enum_item("Material", material).map(|item| (item, density))).collect(),
+        densities: MATERIALS.iter().filter_map(|&(material, density, ..)| reflection.enum_item("Material", material).map(|item| (item, density))).collect(),
+        surfaces: MATERIALS
+            .iter()
+            .filter_map(|&(material, _, friction, elasticity, friction_weight, elasticity_weight)| {
+                reflection.enum_item("Material", material).map(|item| (item, [friction, elasticity, friction_weight, elasticity_weight]))
+            })
+            .collect(),
+        contact: engine.options.physics && !engine.options.edit_mode(),
+        collision_group_id: name("CollisionGroupId"),
+        holding: match (class("Constraint"), class("NoCollisionConstraint")) {
+            (Some(constraint), skip) => (0..reflection.classes.len() as ClassId).filter(|&id| id != constraint && Some(id) != skip && reflection.class(id).is_a(constraint)).collect(),
+            _ => Vec::new(),
+        },
+        attachment0: name("Attachment0"),
+        attachment1: name("Attachment1"),
+        enabled: name("Enabled"),
         ball: reflection.enum_item("PartType", "Ball"),
         cylinder: reflection.enum_item("PartType", "Cylinder"),
         wedge_shape: reflection.enum_item("PartType", "Wedge"),
@@ -226,6 +251,19 @@ pub fn install(engine: &Rc<Engine>) {
     let entered = setup.clone();
     let reflection_for_parent = engine.reflection.clone();
     hooks.hierarchy_changed.push(Box::new(move |state, id, old, new| {
+        // (what leaves the Workspace wakes what sleeps against it: world/contact.rs)
+        if entered.contact && super::contact::sleeping(state) && state.dom.get(id).is_some() {
+            let was_in = old.is_some_and(|old| {
+                state.dom.get(old).is_some_and(|instance| reflection_for_parent.class(instance.class).is_a(entered.workspace)) || in_workspace(state, &reflection_for_parent, &entered, old)
+            });
+            if was_in {
+                if reflection_for_parent.class(state.dom.at(id).class).is_a(entered.base_part) {
+                    super::contact::wake(state, id, true);
+                } else {
+                    super::contact::wake_all(state);
+                }
+            }
+        }
         // (a tree that was in the Workspace's world already, once the first step listed what was there, holds nothing to list:
         // its loose parts were listed as they came, or as they were let go there, and a step drops only what left or was anchored)
         let stayed = state.gravity.scanned
@@ -252,7 +290,14 @@ pub fn install(engine: &Rc<Engine>) {
     let mut watched = Vec::with_capacity(6);
     watched.extend([setup.anchored, setup.cframe, setup.velocity]);
     watched.extend([setup.assembly_linear, setup.assembly_angular, setup.rot_velocity].into_iter().flatten());
+    if setup.contact {
+        watched.push(setup.can_collide);
+    }
     hooks.add_property_hook_for(&watched, Box::new(move |state, id, name| {
+        // (a write that moves a part or changes what it collides with wakes what sleeps against it: world/contact.rs)
+        if setup.contact && !state.gravity.stepping && super::contact::sleeping(state) && reflection_for_property.class(state.dom.at(id).class).is_a(setup.base_part) {
+            super::contact::wake(state, id, name != setup.velocity && Some(name) != setup.assembly_linear && Some(name) != setup.assembly_angular && Some(name) != setup.rot_velocity);
+        }
         if name == setup.anchored && in_workspace(state, &reflection_for_property, &setup, id) {
             note(state, &reflection_for_property, &setup, id);
         } else if name == setup.cframe && !state.gravity.stepping && state.gravity.velocity.contains_key(&id) {
@@ -264,6 +309,7 @@ pub fn install(engine: &Rc<Engine>) {
         }
     }));
     hooks.instance_freed.push(Box::new(|state, id| {
+        super::contact::freed(state, id);
         let gravity = &mut state.gravity;
         if gravity.listed.remove(&id) {
             gravity.loose.retain(|&part| part != id);
@@ -328,7 +374,8 @@ fn note(state: &mut State, reflection: &Reflection, setup: &Setup, id: InstanceI
 /// each parent asked about holds a Humanoid, so a step looks through a parent's children once however many loose
 /// parts it holds.
 fn held(state: &State, reflection: &Reflection, setup: &Setup, part: InstanceId, beside_humanoid: &mut FxHashMap<InstanceId, bool>) -> bool {
-    if state.dom.boolean(part, setup.can_collide) != Some(false) {
+    // (with contact response on, a part that can collide falls and collides: world/contact.rs)
+    if !setup.contact && state.dom.boolean(part, setup.can_collide) != Some(false) {
         return true;
     }
     if let (Some(humanoid), Some(parent)) = (setup.humanoid, state.dom.parent_of(part)) {
@@ -537,6 +584,15 @@ pub fn step(engine: &Engine, delta: f64) {
                 continue;
             }
         }
+        // (an assembly that can collide steps with the contact solver after this loop: world/contact.rs)
+        if setup.contact && component.iter().any(|&other| state.dom.boolean(other, setup.can_collide) != Some(false)) {
+            // (a constraint attached anywhere still holds it, as one under it does: constraints are a later stage)
+            if super::contact::constrained(&mut state, &setup, workspace, component) {
+                continue;
+            }
+            super::contact::queue(&mut state, part, component);
+            continue;
+        }
         fly(&mut state, reflection, &hooks, &setup, component, part, g, dt);
         // (what touches what is found once the spatial index took the moves in: world/touch.rs)
         if state.touches.listened > 0 {
@@ -572,24 +628,40 @@ pub fn step(engine: &Engine, delta: f64) {
     if spheres.capacity() <= 4096 {
         state.gravity.step_spheres = spheres;
     }
+    let queued = state.contacts.queued();
+    state.contacts.ends_found = false;
+    drop(state);
+    drop(hooks);
+    if queued {
+        super::contact::step(engine, g, dt);
+    }
 }
 
-/// Each Material's density, as PhysicalProperties.new(material) reads it in a playing client (the table the datatype keeps:
-/// vendor lune-roblox physical_properties.rs, Studio 0.744); a part's Mass is its volume times this (notes/macro bodyprobe.luau).
-const DENSITIES: &[(&str, f32)] = &[
-    ("Plastic", 0.7), ("SmoothPlastic", 0.7), ("Neon", 0.7), ("Wood", 0.35), ("WoodPlanks", 0.35), ("Marble", 2.563),
-    ("Basalt", 2.691), ("Slate", 2.691), ("CrackedLava", 2.691), ("Concrete", 2.403), ("Limestone", 2.691), ("Granite", 2.691),
-    ("Pavement", 2.691), ("Brick", 1.922), ("Pebble", 2.403), ("Cobblestone", 2.691), ("Rock", 2.691), ("Sandstone", 2.691),
-    ("CorrodedMetal", 7.85), ("DiamondPlate", 7.85), ("Foil", 2.7), ("Metal", 7.85), ("Grass", 0.9), ("LeafyGrass", 0.9),
-    ("Sand", 1.602), ("Fabric", 0.7), ("Snow", 0.9), ("Mud", 0.9), ("Ground", 0.9), ("Asphalt", 2.36), ("Salt", 2.165),
-    ("Ice", 0.919), ("Glacier", 0.919), ("Glass", 2.403), ("ForceField", 2.403), ("Air", 0.01), ("Water", 1.0),
-    ("Cardboard", 0.7), ("Carpet", 1.1), ("CeramicTiles", 2.4), ("ClayRoofTiles", 2.0), ("RoofShingles", 2.36),
-    ("Leather", 0.86), ("Plaster", 0.75), ("Rubber", 1.3),
+/// Each Material's density, friction, elasticity, friction weight and elasticity weight, as PhysicalProperties.new(material) reads
+/// them in a playing client (the table the datatype keeps: vendor lune-roblox physical_properties.rs, Studio 0.744); a part's Mass is
+/// its volume times the density (notes/macro bodyprobe.luau).
+#[rustfmt::skip]
+const MATERIALS: &[(&str, f32, f32, f32, f32, f32)] = &[
+    ("Plastic", 0.7, 0.3, 0.5, 1.0, 1.0), ("SmoothPlastic", 0.7, 0.2, 0.5, 1.0, 1.0), ("Neon", 0.7, 0.3, 0.2, 1.0, 1.0),
+    ("Wood", 0.35, 0.48, 0.2, 1.0, 1.0), ("WoodPlanks", 0.35, 0.48, 0.2, 1.0, 1.0), ("Marble", 2.563, 0.2, 0.17, 1.0, 1.0),
+    ("Basalt", 2.691, 0.7, 0.15, 0.3, 1.0), ("Slate", 2.691, 0.4, 0.2, 1.0, 1.0), ("CrackedLava", 2.691, 0.65, 0.15, 1.0, 1.0),
+    ("Concrete", 2.403, 0.7, 0.2, 0.3, 1.0), ("Limestone", 2.691, 0.5, 0.15, 1.0, 1.0), ("Granite", 2.691, 0.4, 0.2, 1.0, 1.0),
+    ("Pavement", 2.691, 0.5, 0.17, 0.3, 1.0), ("Brick", 1.922, 0.8, 0.15, 0.3, 1.0), ("Pebble", 2.403, 0.4, 0.17, 1.0, 1.5),
+    ("Cobblestone", 2.691, 0.5, 0.17, 1.0, 1.0), ("Rock", 2.691, 0.5, 0.17, 1.0, 1.0), ("Sandstone", 2.691, 0.5, 0.15, 5.0, 1.0),
+    ("CorrodedMetal", 7.85, 0.7, 0.2, 1.0, 1.0), ("DiamondPlate", 7.85, 0.35, 0.25, 1.0, 1.0), ("Foil", 2.7, 0.4, 0.25, 1.0, 1.0),
+    ("Metal", 7.85, 0.4, 0.25, 1.0, 1.0), ("Grass", 0.9, 0.4, 0.1, 1.0, 1.5), ("LeafyGrass", 0.9, 0.4, 0.1, 2.0, 2.0),
+    ("Sand", 1.602, 0.5, 0.05, 5.0, 2.5), ("Fabric", 0.7, 0.35, 0.05, 1.0, 1.0), ("Snow", 0.9, 0.3, 0.03, 3.0, 4.0),
+    ("Mud", 0.9, 0.3, 0.07, 3.0, 4.0), ("Ground", 0.9, 0.45, 0.1, 1.0, 1.0), ("Asphalt", 2.36, 0.8, 0.2, 0.3, 1.0),
+    ("Salt", 2.165, 0.5, 0.05, 1.0, 1.0), ("Ice", 0.919, 0.02, 0.15, 3.0, 1.0), ("Glacier", 0.919, 0.05, 0.15, 2.0, 1.0),
+    ("Glass", 2.403, 0.25, 0.2, 1.0, 1.0), ("ForceField", 2.403, 0.25, 0.2, 1.0, 1.0), ("Air", 0.01, 0.01, 0.01, 1.0, 1.0),
+    ("Water", 1.0, 0.005, 0.01, 1.0, 1.0), ("Cardboard", 0.7, 0.5, 0.05, 1.0, 2.0), ("Carpet", 1.1, 0.4, 0.25, 1.0, 2.0),
+    ("CeramicTiles", 2.4, 0.51, 0.2, 1.0, 1.0), ("ClayRoofTiles", 2.0, 0.51, 0.2, 1.0, 1.0), ("RoofShingles", 2.36, 0.8, 0.2, 0.3, 1.0),
+    ("Leather", 0.86, 0.35, 0.25, 1.0, 1.0), ("Plaster", 0.75, 0.6, 0.2, 0.3, 1.0), ("Rubber", 1.3, 1.5, 0.95, 3.0, 2.0),
 ];
 
 /// A free assembly's spin decays this much a second: 0.99913 a 60 Hz frame (notes/macro flyprobe.luau: a 2-stud cube spun at
 /// 6 rad/s read 5.995, 5.990, 5.903 and 5.800 at its 2nd, 3rd, 20th and 40th frames).
-const SPIN_DECAY: f32 = 0.05222;
+pub(crate) const SPIN_DECAY: f32 = 0.05222;
 
 /// Whether a part is Massless: it weighs nothing in its assembly unless it is the root (its own, alone), and outside every world it
 /// weighs what it would ([`own_mass`]).
@@ -634,27 +706,8 @@ fn part_body(state: &State, setup: &Setup, part: InstanceId) -> (f32, Mat3, Vec3
         Some(Value::Vector3(v)) => Vec3::new(v.x, v.y, v.z),
         _ => Vec3::ONE,
     };
-    let custom = setup.custom_physical.and_then(|name| match state.dom.raw_get(part, name) {
-        Some(Value::Dom(variant)) => match &**variant {
-            Variant::PhysicalProperties(rbx_dom_weak::types::PhysicalProperties::Custom(custom)) => Some(custom.density()),
-            _ => None,
-        },
-        // (a script's PhysicalProperties.new(...) is kept as it was given)
-        Some(Value::Lua(value)) => match &**value {
-            LuaValue::UserData(data) => data
-                .borrow::<lune_roblox::datatypes::types::PhysicalProperties>()
-                .ok()
-                .map(|properties| rbx_dom_weak::types::CustomPhysicalProperties::from(*properties).density()),
-            _ => None,
-        },
-        _ => None,
-    });
-    let density = custom.unwrap_or_else(|| {
-        let material = setup.material.and_then(|name| state.dom.raw_get(part, name)).and_then(|value| match value {
-            Value::EnumItem(item) => Some(*item),
-            _ => None,
-        });
-        material.and_then(|item| setup.densities.get(&item).copied()).unwrap_or(0.7)
+    let density = custom_properties(state, setup, part).map(|custom| custom.density()).unwrap_or_else(|| {
+        material_of(state, setup, part).and_then(|item| setup.densities.get(&item).copied()).unwrap_or(0.7)
     });
     let class = state.dom.at(part).class;
     let shape = setup.shape.and_then(|name| state.dom.raw_get(part, name)).and_then(|value| match value {
@@ -688,30 +741,66 @@ fn part_body(state: &State, setup: &Setup, part: InstanceId) -> (f32, Mat3, Vec3
     (mass, Mat3::from_diagonal(moments * mass), Vec3::ZERO)
 }
 
+/// A part's CustomPhysicalProperties, when it has them.
+fn custom_properties(state: &State, setup: &Setup, part: InstanceId) -> Option<rbx_dom_weak::types::CustomPhysicalProperties> {
+    setup.custom_physical.and_then(|name| match state.dom.raw_get(part, name) {
+        Some(Value::Dom(variant)) => match &**variant {
+            Variant::PhysicalProperties(rbx_dom_weak::types::PhysicalProperties::Custom(custom)) => Some(*custom),
+            _ => None,
+        },
+        // (a script's PhysicalProperties.new(...) is kept as it was given)
+        Some(Value::Lua(value)) => match &**value {
+            LuaValue::UserData(data) => data
+                .borrow::<lune_roblox::datatypes::types::PhysicalProperties>()
+                .ok()
+                .map(|properties| rbx_dom_weak::types::CustomPhysicalProperties::from(*properties)),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn material_of(state: &State, setup: &Setup, part: InstanceId) -> Option<EnumItemId> {
+    setup.material.and_then(|name| state.dom.raw_get(part, name)).and_then(|value| match value {
+        Value::EnumItem(item) => Some(*item),
+        _ => None,
+    })
+}
+
+/// A part's friction, elasticity, friction weight and elasticity weight: its CustomPhysicalProperties', else its Material's.
+pub(crate) fn surface(state: &State, setup: &Setup, part: InstanceId) -> [f32; 4] {
+    if let Some(custom) = custom_properties(state, setup, part) {
+        return [custom.friction(), custom.elasticity(), custom.friction_weight(), custom.elasticity_weight()];
+    }
+    material_of(state, setup, part).and_then(|item| setup.surfaces.get(&item).copied()).unwrap_or([0.3, 0.5, 1.0, 1.0])
+}
+
 /// An assembly's mass, centre of mass and inertia about it (world axes).
-struct Body {
-    mass: f32,
-    centre: Vec3,
-    inertia: Mat3,
+pub(crate) struct Body {
+    pub(crate) mass: f32,
+    pub(crate) centre: Vec3,
+    pub(crate) inertia: Mat3,
 }
 
 /// The body of an assembly's parts (`assembly`, its root first: joints::assembly_parts), each counted as the assembly reads count
 /// it (a Massless part but the root weighs nothing), its centre worked out about the root as they work it out (joints::mass_centre).
 fn body_of(state: &State, setup: &Setup, assembly: &[InstanceId]) -> Body {
-    let parts: Vec<(Affine3A, Vec3, f32, Mat3)> = assembly
-        .iter()
-        .enumerate()
-        .map(|(index, &part)| {
-            let (mass, own, centre) = if index > 0 && massless(state, setup, part) { (0.0, Mat3::ZERO, Vec3::ZERO) } else { part_body(state, setup, part) };
-            let at = frame::affine_of(state.dom.raw_get(part, setup.cframe));
-            let point = if centre == Vec3::ZERO { Vec3::from(at.translation) } else { at.transform_point3(centre) };
-            (at, point, mass, own)
-        })
-        .collect();
+    body_in(state, setup, assembly, &mut Vec::new())
+}
+
+/// [`body_of`] with its per-part list kept in `parts` (a buffer the caller reuses).
+pub(crate) fn body_in(state: &State, setup: &Setup, assembly: &[InstanceId], parts: &mut Vec<(Affine3A, Vec3, f32, Mat3)>) -> Body {
+    parts.clear();
+    parts.extend(assembly.iter().enumerate().map(|(index, &part)| {
+        let (mass, own, centre) = if index > 0 && massless(state, setup, part) { (0.0, Mat3::ZERO, Vec3::ZERO) } else { part_body(state, setup, part) };
+        let at = frame::affine_of(state.dom.raw_get(part, setup.cframe));
+        let point = if centre == Vec3::ZERO { Vec3::from(at.translation) } else { at.transform_point3(centre) };
+        (at, point, mass, own)
+    }));
     let (mass, offset) = joints::mass_centre(parts.iter().map(|(_, point, part_mass, _)| (*point, *part_mass)));
     let centre = parts.first().map_or(Vec3::ZERO, |(_, point, ..)| *point) + offset;
     let mut inertia = Mat3::ZERO;
-    for (at, point, part_mass, own) in &parts {
+    for (at, point, part_mass, own) in parts.iter() {
         let rotation = Mat3::from(at.matrix3);
         inertia += rotation * *own * rotation.transpose();
         let r = *point - centre;
@@ -1025,7 +1114,7 @@ pub(crate) fn assemblies_changed(state: &mut State, reflection: &Reflection) {
 /// ones a script set), plus the impulses since the last step, then four steps of 1/240 s on its first frame and one of 1/60 s
 /// after (each: velocity, then the move by it), the spin turning it about its centre of mass as a free rigid body.
 #[allow(clippy::too_many_arguments)]
-fn fly(state: &mut State, reflection: &Reflection, hooks: &Hooks, setup: &Setup, component: &[InstanceId], part: InstanceId, g: Vec3, dt: f32) {
+pub(crate) fn fly(state: &mut State, reflection: &Reflection, hooks: &Hooks, setup: &Setup, component: &[InstanceId], part: InstanceId, g: Vec3, dt: f32) {
     let first = !state.gravity.velocity.contains_key(&part);
     let read = |state: &State, name: Option<NameId>| name.and_then(|name| state.dom.raw_get(part, name)).and_then(frame::vector_of);
     let (mut linear, spin) = if first {
@@ -1078,6 +1167,14 @@ fn fly(state: &mut State, reflection: &Reflection, hooks: &Hooks, setup: &Setup,
     }
     let omega = if turning.is_some() { spin_at(turn, momentum) } else { Vec3::ZERO };
     let centre = turning.map(|body| body.centre);
+    place(state, reflection, hooks, setup, component, part, centre, moved, turn, linear, omega);
+}
+
+/// Moves an assembly (`component`, `part` one of it) by `moved` and turns it by `turn` about `centre` (its centre of mass, None when
+/// it does not turn), and gives it the velocity `linear` and the spin `omega`: CFrame, Velocity, the assembly velocities, bodies and
+/// stale marks, as a client's step leaves them ([`fly`], world/contact.rs).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn place(state: &mut State, reflection: &Reflection, hooks: &Hooks, setup: &Setup, component: &[InstanceId], part: InstanceId, centre: Option<Vec3>, moved: Vec3, turn: Quat, linear: Vec3, omega: Vec3) {
     // (a step that moves the assembly leaves its parts for a client to work out again at their next placed read: placed_read)
     let moves = moved != Vec3::ZERO || turn != Quat::IDENTITY;
     state.gravity.stepping = true;
@@ -1222,6 +1319,9 @@ fn install_body(engine: &Rc<Engine>, setup: &Rc<Setup>) {
             let centre = at.map(|_| assembly(engine, &setup, id, true).centre);
             let mut state = engine.state.borrow_mut();
             if state.dom.boolean(id, setup.anchored) == Some(false) {
+                if setup.contact {
+                    super::contact::wake(&mut state, id, false);
+                }
                 let entry = state.gravity.impulses.entry(id).or_default();
                 match (kind, at, centre) {
                     (0, ..) => entry.0 += impulse,

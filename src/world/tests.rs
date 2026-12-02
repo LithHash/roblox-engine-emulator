@@ -8031,6 +8031,188 @@ fn a_touch_ends_when_a_part_leaves_or_stops_touching() {
     );
 }
 
+// Contact response (contact.rs, `--physics on`)
+
+/// Runs `source` with contact response on, as `ree run --physics on` does.
+#[inline(never)]
+fn check_contact(physics: bool, source: &str, seconds: f64) {
+    check_with(Options { mode: "play".into(), run_context: crate::RunContext::Server, local_player: false, physics, ..Options::default() }, source, seconds);
+}
+
+const CONTACT_SCENE: &str = r#"
+    local function Part(name, size, y, anchored)
+        local P = Instance.new("Part")
+        P.Name, P.Size, P.Anchored = name, size, anchored
+        P.CFrame = CFrame.new(0, y, 0)
+        P.Parent = workspace
+        return P
+    end
+    local Floor = Part("Floor", Vector3.new(40, 2, 40), -1, true)
+    local function Ball(y)
+        local B = Part("Ball", Vector3.new(2, 2, 2), y, false)
+        B.Shape = Enum.PartType.Ball
+        return B
+    end
+    local function Watch(part)
+        local seen = { up = 0, low = math.huge }
+        game:GetService("RunService").Heartbeat:Connect(function()
+            seen.up = math.max(seen.up, part.AssemblyLinearVelocity.Y)
+            seen.low = math.min(seen.low, part.Position.Y)
+        end)
+        return seen
+    end
+"#;
+
+/// A dropped ball bounces off the floor and comes to rest on it.
+#[test]
+fn a_dropped_ball_bounces_and_rests_on_the_floor() {
+    check_contact(
+        true,
+        &format!(
+            "{CONTACT_SCENE}{}",
+            r#"
+        local B = Ball(16)
+        local Seen = Watch(B)
+        task.wait(4)
+        assert(Seen.up > 10, `no bounce: {Seen.up}`)
+        assert(Seen.low > 0, `sank to {Seen.low}`)
+        assert(math.abs(B.Position.Y - 1) < 0.05, `rests at {B.Position.Y}`)
+        assert(B.AssemblyLinearVelocity.Magnitude < 0.5, `still moving {B.AssemblyLinearVelocity}`)
+        "#
+        ),
+        4.5,
+    );
+}
+
+/// A ball whose Elasticity is 0 (both sides) lands without bouncing.
+#[test]
+fn a_ball_without_elasticity_does_not_bounce() {
+    check_contact(
+        true,
+        &format!(
+            "{CONTACT_SCENE}{}",
+            r#"
+        Floor.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0, 1, 1)
+        local B = Ball(16)
+        B.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0, 1, 1)
+        local Seen = Watch(B)
+        task.wait(2)
+        assert(Seen.up < 1, `bounced at {Seen.up}`)
+        assert(math.abs(B.Position.Y - 1) < 0.05, `rests at {B.Position.Y}`)
+        "#
+        ),
+        2.5,
+    );
+}
+
+/// Three boxes dropped onto each other settle into a standing stack.
+#[test]
+fn a_dropped_box_stack_stays_standing() {
+    check_contact(
+        true,
+        &format!(
+            "{CONTACT_SCENE}{}",
+            r#"
+        local Boxes = {}
+        for i = 1, 3 do
+            Boxes[i] = Part("Box" .. i, Vector3.new(2, 2, 2), 2 + (i - 1) * 2.2, false)
+        end
+        task.wait(3)
+        for i, B in Boxes do
+            local Y = 1 + (i - 1) * 2
+            assert(math.abs(B.Position.Y - Y) < 0.15, `{B.Name} at {B.Position}`)
+            assert(Vector2.new(B.Position.X, B.Position.Z).Magnitude < 0.5, `{B.Name} slid to {B.Position}`)
+            assert(B.CFrame.UpVector.Y > 0.99, `{B.Name} tipped`)
+        end
+        "#
+        ),
+        3.5,
+    );
+}
+
+/// A box falls through a slab it can't collide with (CanCollide off, or a group that doesn't collide) onto the floor below, and
+/// lands on one it can.
+#[test]
+fn parts_that_do_not_collide_pass_through() {
+    check_contact(
+        true,
+        &format!(
+            "{CONTACT_SCENE}{}",
+            r#"
+        local PhysicsService = game:GetService("PhysicsService")
+        PhysicsService:RegisterCollisionGroup("CA")
+        PhysicsService:RegisterCollisionGroup("CB")
+        PhysicsService:CollisionGroupSetCollidable("CA", "CB", false)
+        local function Slab(name, x)
+            local S = Part(name, Vector3.new(4, 1, 4), 5, true)
+            S.Position = Vector3.new(x, 5, 0)
+            return S
+        end
+        local function Box(name, x)
+            local B = Part(name, Vector3.new(2, 2, 2), 10, false)
+            B.Position = Vector3.new(x, 10, 0)
+            return B
+        end
+        local Ghost = Slab("Ghost", -10)
+        Ghost.CanCollide = false
+        local Through = Box("Through", -10)
+        local Grouped = Slab("Grouped", 0)
+        Grouped.CollisionGroup = "CB"
+        local Apart = Box("Apart", 0)
+        Apart.CollisionGroup = "CA"
+        Slab("Solid", 10)
+        local Lands = Box("Lands", 10)
+        task.wait(2)
+        assert(math.abs(Through.Position.Y - 1) < 0.1, `CanCollide off: {Through.Position}`)
+        assert(math.abs(Apart.Position.Y - 1) < 0.1, `groups apart: {Apart.Position}`)
+        assert(math.abs(Lands.Position.Y - 6.5) < 0.1, `landed at {Lands.Position}`)
+        "#
+        ),
+        2.5,
+    );
+}
+
+/// A body at rest sleeps (its velocity reads 0) and wakes when a script pushes or moves it.
+#[test]
+fn a_resting_body_sleeps_and_wakes_when_pushed_or_moved() {
+    check_contact(
+        true,
+        &format!(
+            "{CONTACT_SCENE}{}",
+            r#"
+        local B = Part("Box", Vector3.new(2, 2, 2), 1.5, false)
+        task.wait(2)
+        assert(B.AssemblyLinearVelocity == Vector3.zero, `awake: {B.AssemblyLinearVelocity}`)
+        B:ApplyImpulse(Vector3.new(0, 30 * B.AssemblyMass, 0))
+        task.wait(0.1)
+        assert(B.Position.Y > 2, `the impulse did not wake it: {B.Position}`)
+        task.wait(2)
+        B.CFrame = CFrame.new(0, 8, 0)
+        task.wait(0.2)
+        assert(B.Position.Y < 7.5, `moved but did not fall: {B.Position}`)
+        "#
+        ),
+        4.5,
+    );
+}
+
+/// With the switch off (the default) a loose part that can collide stays held where it is.
+#[test]
+fn without_contact_response_a_part_that_can_collide_stays_held() {
+    check_contact(
+        false,
+        &format!(
+            "{CONTACT_SCENE}{}",
+            r#"
+        local B = Ball(16)
+        task.wait(1)
+        assert(B.Position.Y == 16, `moved to {B.Position}`)
+        "#
+        ),
+        1.5,
+    );
+}
+
 /// Parts in groups that don't collide don't touch.
 #[test]
 fn parts_in_groups_that_do_not_collide_do_not_touch() {

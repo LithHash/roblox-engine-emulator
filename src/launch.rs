@@ -9,6 +9,7 @@
 //!   [--scale S] [--camera WxH] [--rotation-clipping enabled|disabled] [--mode edit|play]
 //!   [--run-context client|server|loopback] [--client-profile <preset|file.json|{json}>]... [--player Name]
 //!   [--device desktop|touch|gamepad|phone] [--place-id N] [--streaming R] [--offline] [--native] [--verbose]
+//!   [--physics on|off]
 //!   [--repo <dir>]
 //!
 //! The project's Rojo roots are `--roots`; without them there is no project (a run of the
@@ -167,6 +168,8 @@ pub struct Args {
     pub load_module: bool,
     pub load_string: bool,
     pub native: bool,
+    /// `--physics on|off`: contact response (Options::physics)
+    pub physics: bool,
     pub player: Option<String>,
     pub device: Option<String>,
     pub place_id: Option<f64>,
@@ -207,6 +210,13 @@ impl Args {
             "--load-module" => self.load_module = true,
             "--load-string" => self.load_string = true,
             "--native" => self.native = true,
+            "--physics" => {
+                self.physics = match need()?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err("--physics takes on or off".into()),
+                }
+            }
             "--roots" => self.roots = need()?.split(';').filter(|r| !r.is_empty()).map(str::to_string).collect(),
             "--project" => self.project = Some(need()?),
             "--place" => self.place = Some(need()?),
@@ -375,6 +385,7 @@ pub fn prepare(args: &Args, default_repo: &Path) -> Result<Prepared, String> {
         load_module: args.load_module,
         load_string: args.load_string,
         native: args.native,
+        physics: args.physics,
         verbose: args.verbose || std::env::var("RUR_VERBOSE").as_deref() == Ok("1"),
         local_player,
         profile,

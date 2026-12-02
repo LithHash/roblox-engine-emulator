@@ -197,6 +197,9 @@ pub struct Options {
     /// stays pinned), so a recording that changes with it hinges on when within a frame a script reads os.clock. None: the
     /// clock as modelled
     pub clock_probe: Option<f64>,
+    /// Contact response (`--physics on`, world/contact.rs): loose parts that can collide fall and collide instead of being held.
+    /// Off by default
+    pub physics: bool,
 }
 
 impl Default for Options {
@@ -222,6 +225,7 @@ impl Default for Options {
             project: None,
             place_prices: cost::PlacePrices::default(),
             clock_probe: None,
+            physics: false,
         }
     }
 }
@@ -925,6 +929,7 @@ pub struct State {
     pub gravity: world::gravity::Gravity,
     /// The pairs of parts touching and what the physics step moved, for Touched and TouchEnded (world::touch)
     pub touches: world::touch::Touches,
+    pub contacts: world::contact::Contacts,
     /// What cameras hold beyond their properties: SetRoll's rolls (world::camera)
     pub cameras: world::camera::Cameras,
     /// The Humanoids' state machines and walks (world::humanoid)
@@ -1204,6 +1209,7 @@ impl Engine {
                 joints: Default::default(),
                 gravity: Default::default(),
                 touches: Default::default(),
+                contacts: Default::default(),
                 cameras: Default::default(),
                 humanoids: Default::default(),
                 sounds: Default::default(),
