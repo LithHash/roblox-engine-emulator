@@ -427,7 +427,7 @@ fn find_parts_listed(lua: &Lua, engine: &Rc<Engine>, root: InstanceId, args: &Ar
 
 /// A listed part's collision test against another (`ball` a sphere, a wedge and a corner wedge their own shapes, anything else
 /// its box): how far they overlap, negative when apart (measured: a block above a wedge's slope, inside its box, does not touch
-/// it; tools/parity/probes/query_wedges.luau). Touch events test pairs with it too (world/touch.rs).
+/// it; tools/parity/probes/query_wedges.luau). Touch events use it too.
 pub(super) fn depth(a: &Solid, b: &Solid) -> f32 {
     match (a.shape, b.shape) {
         (Shape::Ball(ra), Shape::Ball(rb)) => ra + rb - frame::translation(&a.frame).distance(frame::translation(&b.frame)),

@@ -1,38 +1,13 @@
-//! Touched and TouchEnded: the touch events of what the physics step moves (world/gravity.rs), stage 1 of rigid-body physics
-//! (public #86: collision detection and touch events first, then contact response, then constraints).
+//! Touched and TouchEnded for parts the physics step moves (stage 1 of #86).
 //!
-//! - **Who can touch**: after each simulation step, every part of an assembly the step moved is tested against the parts of the
-//!   Workspace's world that its world box meets in the spatial grid (world/broadphase.rs, the grid the queries walk: a cell's
-//!   unanchored parts first). Today the step moves only free assemblies with nothing that can collide (gravity.rs `held`), so
-//!   what touches is a falling or thrown CanCollide-false part passing through other parts, anchored or not, as a projectile or
-//!   a hitbox does. A part touches another when their collision shapes overlap: two balls by their spheres, a ball and anything
-//!   else by the sphere against the other's box or wedge, two boxes or wedges by their separating axes (world/region.rs
-//!   `depth`, the test ArePartsTouchingOthers makes; a cylinder is its box there too), by more than nothing.
-//! - **What keeps a pair from touching** (Roblox's documentation of BasePart.Touched, BasePart.CanTouch and collision
-//!   groups; none of it measured yet): CanTouch false on either part; the two in one assembly (one AssemblyRootPart); their
-//!   collision groups not colliding (services/physics.rs `ids_collide`); either outside the Workspace's world (a WorldModel
-//!   simulates nothing, and the Terrain is not in the grid). CanCollide does not matter (a part with it off still touches).
-//! - **Who hears it**: a pair is kept only when one of its parts has a Touched or TouchEnded handler (or a thread waiting on one)
-//!   as it begins, as a client reports touches only for a part holding a TouchTransmitter, which connecting Touched makes. Until
-//!   any part has had such a signal ([`Touches::listened`]) the step looks at nothing, so a place that never connects a touch
-//!   event, or has nothing unanchored, pays nothing for this.
-//! - **Begin and end**: a pair begins in the step that first finds its parts overlapping, and Touched fires on the moving part
-//!   (the other part its argument), then on the other. A kept pair is tested again every step, whether or not either part
-//!   still moves, and ends when the two no longer overlap, either part left the Workspace's world or was destroyed, CanTouch
-//!   went off on either, they joined one assembly or their groups stopped colliding: TouchEnded fires on the first part of the
-//!   pair, then the second (a destroyed one has no handlers left). A step fires the pairs that ended first, in the order they
-//!   began, then the ones that began, in the order the step moved their parts and the grid gave the others. A part that moved
-//!   out of a pair and back between two steps keeps it.
-//! - The events are deferred as every engine signal is: their handlers run at the physics step's resumption point, with
-//!   PostSimulation's (services/mod.rs).
+//! - After each step, each moved part is tested against what its box meets in the spatial grid, with region.rs `depth`.
+//! - A pair can't touch if CanTouch is off on either part, both are in one assembly, their collision groups don't collide,
+//!   or either is outside the Workspace's world. CanCollide doesn't matter.
+//! - A pair is only kept if one part has a touch handler, and nothing runs until some part makes a touch signal.
+//! - Touched fires on the moving part, then the other. Ended pairs fire first, in the order they began, then new ones.
 //!
-//! Not measured yet (each needs a Studio capture: tools/parity/probes/touch_events.luau): the order of the two parts' events and
-//! of the pairs within a step; whether touching faces with no overlap count (a client's contacts have a margin); whether
-//! collision groups and a TouchTransmitter made before the pair began gate it as here; what ends a pair besides moving apart; and
-//! where the handlers run among the frame's events. Not modelled: a fast part that passes through a thin one within one step
-//! touches nothing (a client steps four times in an assembly's first frame and tests each); a cylinder's round side and a mesh's
-//! own shape; GetTouchingParts; the Terrain's touches; and touches between parts the step did not move (a script's CFrame write,
-//! a collidable part resting on another), which need the contact response of stage 2.
+//! Not measured yet (tools/parity/probes/touch_events.luau): event order, contact margin, collision groups.
+//! Not modelled: tunnelling through thin parts, round cylinders and meshes, Terrain, parts the step didn't move.
 
 use rustc_hash::FxHashSet;
 

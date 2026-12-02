@@ -7899,8 +7899,7 @@ fn nothing_falls_in_edit_mode() {
     );
 }
 
-/// The scene the touch tests share: `Part(name, anchored, at, size)` makes a part with CanCollide off at `at` (an x, or a CFrame),
-/// `Listen(part)` logs its Touched and TouchEnded as "<part> touched <other>" and "<part> ended <other>", `Log()` reads the log.
+/// Shared touch scene: `Part(name, anchored, at, size)`, `Listen(part)` logs its touch events, `Log()` reads them.
 const TOUCH_SCENE: &str = r#"
         local function Part(Name, Anchored, At, Size)
             local P = Instance.new("Part")
@@ -7926,9 +7925,7 @@ const TOUCH_SCENE: &str = r#"
         end
 "#;
 
-/// A falling part with CanCollide off passes through an anchored slab: Touched fires on the falling part, then on the slab, as it
-/// enters, and TouchEnded the same way once it has passed through, each once (world/touch.rs; Roblox's documentation of Touched, the
-/// order not measured). CanCollide on the slab does not matter, and a part with no handler is still heard through the other's.
+/// A falling part touches a slab on the way in and ends on the way out, moving part first.
 #[test]
 fn a_falling_part_touches_what_it_passes_through() {
     check_running(
@@ -7954,8 +7951,7 @@ fn a_falling_part_touches_what_it_passes_through() {
     );
 }
 
-/// What keeps two parts from touching: CanTouch off on either, both in one assembly, both anchored, a WorldModel's world; and a
-/// part touching nothing while it stands still (world/touch.rs).
+/// CanTouch off, one assembly, both anchored, a WorldModel, or standing still: no touches.
 #[test]
 fn parts_that_cannot_touch_fire_nothing() {
     check_running(
@@ -8004,8 +8000,7 @@ fn parts_that_cannot_touch_fire_nothing() {
     );
 }
 
-/// A pair that touches ends when one of its parts leaves the Workspace (both firing TouchEnded) or is destroyed (the part left
-/// behind firing it), and when CanTouch goes off on either (world/touch.rs: not measured).
+/// A touch ends when a part leaves the Workspace, is destroyed, or turns CanTouch off.
 #[test]
 fn a_touch_ends_when_a_part_leaves_or_stops_touching() {
     check_running(
@@ -8036,8 +8031,7 @@ fn a_touch_ends_when_a_part_leaves_or_stops_touching() {
     );
 }
 
-/// Touch events follow the collision groups: a falling part in a group that does not collide with the slab's touches nothing, one
-/// in a group that does touches it (world/touch.rs, Roblox's documentation of collision groups; not measured).
+/// Parts in groups that don't collide don't touch.
 #[test]
 fn parts_in_groups_that_do_not_collide_do_not_touch() {
     check_with(

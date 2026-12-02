@@ -834,10 +834,7 @@ pub(crate) fn query_mask(engine: &Engine, root: InstanceId, name: &[u8]) -> (Opt
     (id.map(|(_, mask)| mask).filter(|&mask| mask != u32::MAX).map(|mask| (mask, groups.group_id)), id.is_some_and(|(id, _)| id != 0))
 }
 
-/// Whether two parts of the Workspace whose CollisionGroupIds are `a` and `b` are in groups that collide, in the DataModel's
-/// registry (world/touch.rs: touch events follow the groups, from Roblox's documentation, not measured). An id outside 0..=31
-/// (-1: a name that is not registered) collides with every group, as the spatial queries read it (world/query.rs
-/// `Filter::groups_pass`), and so does every part while the run has not touched collision groups (Default alone).
+/// Whether collision group ids `a` and `b` collide (world/touch.rs). An id outside 0..=31, or no groups yet, collides with all.
 pub(crate) fn ids_collide(engine: &Engine, a: f64, b: f64) -> bool {
     let Some(groups) = engine.physics.get() else { return true };
     if !groups.tracking.get() || !(0.0..32.0).contains(&a) || !(0.0..32.0).contains(&b) {

@@ -1,9 +1,5 @@
--- Touched and TouchEnded of a part physics moves (world/touch.rs): a CanCollide-false cube falling through an anchored slab,
--- which part's events fire first and on which frame (Heartbeats counted from the frame the case's parts were parented), and what
--- keeps a pair from touching or ends it: CanTouch off on either part, a welded pair, two anchored parts, a handler on one side
--- only, a handler connected while the parts already overlap, a part falling past a wall 0.001 and 0.05 studs away, a part taken
--- out of the Workspace or given CanTouch false while it touches, and a fast part through a thin slab. Also whether connecting
--- Touched makes a TouchInterest. Each case stands 40 studs from the last, 500 studs up, so no case reaches another.
+-- Touched/TouchEnded of a falling CanCollide-false part (world/touch.rs): event order and frame, CanTouch, welds, anchored
+-- pairs, one-sided handlers, late connects, near misses, removal mid-touch, a fast part through a thin slab, TouchInterest.
 P.sync()
 local Frames, Counter = P.frames()
 local Cases = {}
