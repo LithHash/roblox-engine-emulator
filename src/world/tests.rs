@@ -12808,9 +12808,8 @@ fn a_moving_assemblys_first_placed_read_in_a_frame_walks_its_path() {
     );
 }
 
-/// Terrain's voxels (world/terrain.rs): a write reads back as its bytes (an occupancy to the nearest 255th, a float's), a voxel
-/// settles to one form (no occupancy is Air, Air holds nothing), the arrays are [x][y][z] with their Size, across a chunk's edge
-/// and below the origin, and CountCells and Clear see every voxel. Unmeasured rules: tools/parity/probes/terrain_voxels.luau.
+/// Writes read back as bytes, voxels settle, arrays work across chunk edges and below the origin, CountCells and Clear see
+/// everything. Unmeasured: terrain_voxels.luau.
 #[test]
 fn terrain_voxels_read_back_what_was_written() {
     check(
@@ -12854,9 +12853,8 @@ fn terrain_voxels_read_back_what_was_written() {
     );
 }
 
-/// ReadVoxelChannels and WriteVoxelChannels (Roblox's Shorelines): solid and liquid together, water alone as no solid with its
-/// liquid (and as Water in the legacy view), a channel left out kept, Water refused as a solid material; FillRegion fills
-/// whole voxels and ReplaceMaterial keeps how full each was.
+/// Channels hold solid and liquid together, water alone reads as Water in the legacy view, missing channels are kept and Water
+/// is refused as a solid. FillRegion fills whole voxels, ReplaceMaterial keeps occupancy.
 #[test]
 fn terrain_channels_fill_and_replace() {
     check(
@@ -12899,9 +12897,58 @@ fn terrain_channels_fill_and_replace() {
     );
 }
 
-/// The voxel methods check the resolution before the region, the region's alignment and size (2^22 voxels at most) before
-/// anything is written, and a write's arrays and materials before it writes a voxel (the words are unmeasured:
-/// tools/parity/probes/terrain_voxel_args.luau).
+/// Shape fills: a cell-sized block or ball fills its voxel, edges come out partial, solids only grow, Water fills the liquid
+/// and Air carves. The occupancy rule is a guess until terrain_fill_shapes.luau is captured.
+#[test]
+fn terrain_shape_fills() {
+    check(
+        r#"
+        local T = workspace.Terrain
+        local function At(X, Y, Z)
+            local M, O = T:ReadVoxels(Region3.new(Vector3.new(X, Y, Z) * 4, Vector3.new(X + 1, Y + 1, Z + 1) * 4), 4)
+            return M[1][1][1], O[1][1][1]
+        end
+
+        T:FillBlock(CFrame.new(2, 2, 2), Vector3.new(4, 4, 4), Enum.Material.Grass)
+        assert(T:CountCells() == 1 and select(2, At(0, 0, 0)) == 1)
+
+        T:FillBall(Vector3.new(2, 2, 2), 2, Enum.Material.Rock)
+        assert(At(0, 0, 0) == Enum.Material.Rock, "a fill as full takes the voxel")
+
+        T:Clear()
+        T:FillBall(Vector3.new(2, 2, 2), 4, Enum.Material.Mud)
+        local Material, Edge = At(1, 0, 0)
+        assert(Material == Enum.Material.Mud and Edge > 0 and Edge < 1, tostring(Edge))
+        assert(T:CountCells() == 19, T:CountCells())
+
+        T:FillBlock(CFrame.new(2, 2, 2), Vector3.new(4, 4, 4), Enum.Material.Sand)
+        assert(At(1, 0, 0) == Enum.Material.Mud, "a thinner fill leaves the voxel")
+
+        T:FillBlock(CFrame.new(2, 2, 2), Vector3.new(4, 4, 4), Enum.Material.Air)
+        assert(At(0, 0, 0) == Enum.Material.Air and T:CountCells() == 18)
+
+        T:Clear()
+        T:FillCylinder(CFrame.new(2, 2, 2), 12, 2, Enum.Material.Basalt)
+        assert(T:CountCells() == 3 and select(2, At(0, 1, 0)) == 1)
+
+        T:Clear()
+        T:FillWedge(CFrame.new(2, 2, 2), Vector3.new(4, 4, 8), Enum.Material.Ice)
+        local Front, Back = select(2, At(0, 0, -1)), select(2, At(0, 0, 0))
+        assert(Front < Back and At(0, 0, 0) == Enum.Material.Ice, `{Front} {Back}`)
+
+        T:Clear()
+        T:FillBlock(CFrame.new(2, 2, 2), Vector3.new(4, 4, 4), Enum.Material.Water)
+        local Channels = T:ReadVoxelChannels(Region3.new(Vector3.zero, Vector3.one * 4), 4, { "SolidMaterial", "LiquidOccupancy" })
+        assert(Channels.SolidMaterial[1][1][1] == Enum.Material.Air and Channels.LiquidOccupancy[1][1][1] == 1)
+
+        assert(not pcall(function() T:FillBall(Vector3.zero, 4, Enum.Material.Plastic) end))
+        assert(not pcall(function() T:FillBlock(CFrame.new(), Vector3.one) end))
+        T:Clear()
+        "#,
+    );
+}
+
+/// Every argument is checked before a voxel is written. Wording unmeasured: terrain_voxel_args.luau.
 #[test]
 fn terrain_voxel_methods_refuse_bad_arguments_before_writing() {
     check(
@@ -12924,8 +12971,7 @@ fn terrain_voxel_methods_refuse_bad_arguments_before_writing() {
     );
 }
 
-/// A Terrain read from a place carries its voxels in SmoothGrid: the first voxel method decodes it (once), and a session whose
-/// Terrain has none and is only read holds no chunk.
+/// SmoothGrid is decoded once on first use, and reading an empty Terrain allocates nothing.
 #[test]
 fn terrain_reads_the_place_voxels_once_and_allocates_nothing_without_them() {
     let (lua, engine) = start();
@@ -12934,7 +12980,7 @@ fn terrain_reads_the_place_voxels_once_and_allocates_nothing_without_them() {
 
     let (lua, engine) = start();
     let terrain = crate::world::terrain(&engine, engine.world().workspace).expect("Terrain");
-    // (one chunk at (0, 1, 0): a Grass voxel 0x80 full, then Air to the chunk's end)
+    // chunk (0, 1, 0): one half-full Grass voxel, then Air
     let mut grid = vec![1u8, 5];
     let offset = [0i32, 1, 0].map(i32::to_be_bytes);
     grid.extend((0..4).flat_map(|byte| offset.iter().map(move |axis| axis[byte])));

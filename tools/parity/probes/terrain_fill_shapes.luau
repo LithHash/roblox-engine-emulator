@@ -1,6 +1,6 @@
 -- The voxels Terrain's shape fills write, on a playing client and server (script identity 2): FillBlock, FillBall,
--- FillCylinder and FillWedge, axis-aligned, off the grid and turned. ree does not emulate these fills yet (each reports
--- `missing`); this probe measures what a client writes, read back through ReadVoxels, for the next step.
+-- FillCylinder and FillWedge, axis-aligned, off the grid and turned, read back through ReadVoxels. ree's occupancy rule is a
+-- guess until this is captured.
 local Terrain = workspace.Terrain
 Terrain:Clear()
 

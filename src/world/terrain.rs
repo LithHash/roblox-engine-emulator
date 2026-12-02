@@ -1,30 +1,21 @@
-//! Smooth terrain's voxels: the Workspace's Terrain holds a grid of 4-stud voxels, each a material, how full of it the voxel
-//! is (its solid occupancy) and how full of water the rest is (its liquid occupancy, Roblox's Shorelines), and its voxel
-//! methods read and write them (`ReadVoxels`, `WriteVoxels`, `ReadVoxelChannels`, `WriteVoxelChannels`, `FillRegion`,
-//! `ReplaceMaterial`, `Clear`, `CountCells`). docs/engine.md "Smooth terrain".
+//! Terrain voxels: 4-stud cells with a material, a solid occupancy and a liquid occupancy (Shorelines).
+//! docs/engine.md "Smooth terrain".
 //!
-//! - **Storage:** sparse chunks of 32 x 32 x 32 voxels (128 studs a side) in a map ordered by chunk position, made when a write
-//!   first reaches them. A session whose Terrain is never written and whose place has no voxels holds no chunk: its reads
-//!   answer empty voxels without allocating one, and nothing runs each frame.
-//! - **Values:** an occupancy is held as a byte, 0 to 255, read back as `byte / 255` (the place file's own form: rbx-dom's
-//!   `docs/smooth-grid.md`, rojo-rbx/rbx-dom#444). Unmeasured: how a client rounds a written occupancy to its byte (here to the
-//!   nearest) and whether it reads `byte / 255` as a float or a double (here a float); `tools/parity/probes/terrain_voxels.luau`
-//!   pins both.
-//! - **A voxel's form:** Air holds nothing (a voxel of any material with no occupancy is Air), a full solid voxel holds no water,
-//!   and a voxel of water alone is the material Water with its water as its occupancy (as a place file stores one full of
-//!   water; rbx-dom's spec). ReadVoxels reads such a voxel as Water, and ReadVoxelChannels as no solid and that much liquid.
-//! - **The place's voxels:** a Terrain read from a place or model file carries them in its `SmoothGrid` (a BinaryString no
-//!   script reads); they are decoded the first time a voxel method needs them ([`decode_smooth_grid`]), so a place without
-//!   terrain decodes nothing. Only version 1 of that grid is read (unmeasured against a Studio-saved place; rbx-dom's spec): a
-//!   place saved with ExpandedTerrain keeps its voxels in `VoxelGridAssetContentMap` (a published one in a separate asset) and
-//!   only a header of another version in `SmoothGrid`, and the dom loader drops that property, so its Terrain starts empty.
+//! - Stored in sparse 32³ chunks, made on first write. No terrain, no chunks, no per-frame cost.
+//! - Occupancy is a byte read back as `byte / 255`, like the place file (rbx-dom#444). Rounding and float vs double are
+//!   guesses until `terrain_voxels.luau` is captured.
+//! - Air holds nothing, a full solid voxel holds no water, and water alone is stored as Water with its occupancy.
+//! - A place's voxels come from `SmoothGrid` v1, decoded on first use. ExpandedTerrain places keep theirs in
+//!   `VoxelGridAssetContentMap`, which the dom loader drops, so they start empty.
 
 use std::{collections::BTreeMap, rc::Rc};
 
 use lune_roblox::datatypes::types as lune;
 use mlua::prelude::*;
 
-use super::camera;
+use glam::{Affine3A, Vec3};
+
+use super::{camera, cframe_arg, vector_arg};
 use crate::{
     Engine, InstanceId, NameId,
     lua::{Args, Flow, convert, enum_item_value, none, raise, values},
@@ -33,15 +24,15 @@ use crate::{
     value::Value,
 };
 
-/// Voxels along a chunk's side (a place file's chunk size, 2^5: rbx-dom's spec)
+/// Voxels per chunk side, same as the place file
 const CHUNK: i32 = 32;
 const CHUNK_VOXELS: usize = (CHUNK * CHUNK * CHUNK) as usize;
-/// A voxel's side in studs (the only resolution the voxel methods take: Roblox's Terrain reference)
+/// The only resolution the voxel methods take
 const RESOLUTION: f32 = 4.0;
-/// The most voxels a region may hold (Roblox's Terrain reference: 4,194,304, 2^22)
+/// Max voxels in one region
 const MAX_VOXELS: u64 = 1 << 22;
 
-/// Terrain's materials by the index a voxel (and a place file) holds: rbx-dom's spec, `Material` (its order is the file's)
+/// Terrain materials in the place file's index order
 const MATERIALS: [&str; 23] = [
     "Air", "Water", "Grass", "Slate", "Concrete", "Brick", "Sand", "WoodPlanks", "Rock", "Glacier", "Snow", "Sandstone", "Mud", "Basalt", "Ground",
     "CrackedLava", "Asphalt", "Cobblestone", "Ice", "LeafyGrass", "Salt", "Limestone", "Pavement",
@@ -49,7 +40,7 @@ const MATERIALS: [&str; 23] = [
 const AIR: u8 = 0;
 const WATER: u8 = 1;
 
-/// One voxel: its material's index, its solid occupancy and its liquid occupancy as bytes
+/// Material index, solid and liquid occupancy as bytes
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Voxel {
     pub material: u8,
@@ -58,7 +49,7 @@ pub struct Voxel {
 }
 
 impl Voxel {
-    /// The voxel in its one form for what it holds (the module's notes, "A voxel's form")
+    /// Normalises to one form per contents (see the module notes)
     fn new(material: u8, solid: u8, liquid: u8) -> Voxel {
         if material == AIR || solid == 0 {
             return if liquid == 0 { Voxel::default() } else { Voxel { material: WATER, solid: liquid, liquid: 0 } };
@@ -69,23 +60,23 @@ impl Voxel {
         Voxel { material, solid, liquid }
     }
 
-    /// The legacy view (ReadVoxels): a material and its occupancy byte
+    /// ReadVoxels' view
     fn legacy(self) -> (u8, u8) {
         (self.material, self.solid)
     }
 
-    /// The channels' view (ReadVoxelChannels): the solid material, its occupancy and the liquid's
+    /// ReadVoxelChannels' view
     fn channels(self) -> (u8, u8, u8) {
         if self.material == WATER { (AIR, 0, self.solid) } else { (self.material, self.solid, self.liquid) }
     }
 }
 
-/// The Workspace Terrain's voxels (`State::terrain`)
+/// Workspace.Terrain's voxels (`State::terrain`)
 #[derive(Default)]
 pub struct Voxels {
-    /// The chunks a write or the place made, by chunk position (a voxel's position divided by [`CHUNK`], rounded down)
+    /// By chunk position
     chunks: BTreeMap<[i32; 3], Box<[Voxel]>>,
-    /// The Terrain whose place voxels were read into `chunks` (its SmoothGrid is decoded once: [`take_place`])
+    /// The Terrain whose SmoothGrid was already decoded
     read_from: Option<InstanceId>,
 }
 
@@ -103,12 +94,11 @@ impl Voxels {
         self.chunks.entry(chunk).or_insert_with(|| vec![Voxel::default(); CHUNK_VOXELS].into_boxed_slice())[index] = voxel;
     }
 
-    /// The voxels that hold a material (CountCells)
+    /// Non-air voxels (CountCells)
     pub fn count(&self) -> usize {
         self.chunks.values().map(|voxels| voxels.iter().filter(|voxel| voxel.material != AIR).count()).sum()
     }
 
-    /// How many chunks the voxels hold (none for a Terrain never written, whose place has no voxels)
     pub fn chunks(&self) -> usize {
         self.chunks.len()
     }
@@ -118,14 +108,14 @@ impl Voxels {
     }
 }
 
-/// A voxel's chunk and its index in it: x fastest, then z, then y (a place file's order: rbx-dom's spec)
+/// Chunk and index in it: x fastest, then z, then y (the place file's order)
 fn locate(at: [i32; 3]) -> ([i32; 3], usize) {
     let chunk = [at[0].div_euclid(CHUNK), at[1].div_euclid(CHUNK), at[2].div_euclid(CHUNK)];
     let [x, y, z] = [at[0].rem_euclid(CHUNK), at[1].rem_euclid(CHUNK), at[2].rem_euclid(CHUNK)];
     (chunk, (x + z * CHUNK + y * CHUNK * CHUNK) as usize)
 }
 
-/// An occupancy as its byte: clamped to 0..1 (NaN none), to the nearest 255th (unmeasured: the module's notes)
+/// Clamped to 0..1, NaN as 0, rounded to the nearest 255th (unmeasured)
 fn occupancy_byte(occupancy: f64) -> u8 {
     if occupancy.is_nan() {
         return 0;
@@ -133,16 +123,14 @@ fn occupancy_byte(occupancy: f64) -> u8 {
     ((occupancy as f32).clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-/// A byte as the occupancy a read gives (a float's 255th: unmeasured, the module's notes)
+/// As a float, unmeasured
 fn occupancy_value(byte: u8) -> f64 {
     (byte as f32 / 255.0) as f64
 }
 
-/// Decodes a Terrain's `SmoothGrid` (rbx-dom's `docs/smooth-grid.md`): a version byte (1) and the log2 of the chunk's side (5),
-/// then each chunk's offset from the one before (three i32s, big-endian, their bytes interleaved) and its voxels, run-length
-/// coded. A voxel's first byte is its material (6 bits), whether its solid occupancy follows (else it is full, or nothing for
-/// Air) and whether a count follows: a count of 0 says a liquid occupancy follows instead (a voxel of its own); any other
-/// repeats the voxel that many more times.
+/// Decodes `SmoothGrid` v1 (rbx-dom's `docs/smooth-grid.md`). Per chunk: an offset from the last chunk (3 interleaved
+/// big-endian i32s), then run-length voxels. Flag byte: material in the low 6 bits, 0x40 = occupancy byte follows (else full),
+/// 0x80 = count follows (0 = a liquid byte follows, n = n more copies).
 pub fn decode_smooth_grid(bytes: &[u8], voxels: &mut Voxels) -> Result<(), String> {
     let [version, size, rest @ ..] = bytes else { return Err("SmoothGrid is shorter than its header".into()) };
     if *version != 1 || *size != 5 {
@@ -193,10 +181,8 @@ pub fn decode_smooth_grid(bytes: &[u8], voxels: &mut Voxels) -> Result<(), Strin
     Ok(())
 }
 
-/// The ids the voxel methods read
 struct Names {
     material: u32,
-    /// Each terrain material's Enum.Material item, by its index
     items: [EnumItemId; MATERIALS.len()],
     smooth_grid: Option<NameId>,
 }
@@ -216,8 +202,7 @@ impl Names {
     }
 }
 
-/// Reads the Terrain's place voxels into the grid the first time a voxel method runs on it (its `SmoothGrid`, which only a
-/// place or model file gives it); a grid that does not decode warns once and leaves the voxels it had.
+/// Decodes the Terrain's SmoothGrid on first use. A broken grid warns once and keeps what decoded.
 fn take_place(engine: &Engine, names: &Names, terrain: InstanceId) {
     if engine.state.borrow().terrain.read_from == Some(terrain) {
         return;
@@ -225,8 +210,7 @@ fn take_place(engine: &Engine, names: &Names, terrain: InstanceId) {
     let mut state = engine.state.borrow_mut();
     state.terrain.read_from = Some(terrain);
     let Some(grid) = names.smooth_grid.and_then(|name| state.dom.raw_get(terrain, name)).and_then(Value::as_str).cloned() else { return };
-    // Studio's ExpandedTerrain saves its voxels in VoxelGridAssetContentMap (or a published place's separate asset) and leaves
-    // SmoothGrid a header of another version; neither reaches the dom loader, so such a Terrain starts empty (docs/engine.md)
+    // ExpandedTerrain leaves only a v3 header here, its voxels aren't loaded
     if grid.as_bytes().first() != Some(&1) {
         return;
     }
@@ -237,8 +221,7 @@ fn take_place(engine: &Engine, names: &Names, terrain: InstanceId) {
     }
 }
 
-/// A region argument as whole voxels: its lowest voxel and its size in voxels. The resolution is checked first, then the
-/// region's alignment and size (unmeasured words: `terrain_voxel_args.luau` pins a client's).
+/// Region as lowest voxel and size. Error wording unmeasured (`terrain_voxel_args.luau`).
 fn voxel_region(engine: &Engine, args: &Args) -> Result<([i32; 3], [i32; 3]), Flow> {
     let resolution = match args.get(2) {
         LuaValue::Number(n) => *n,
@@ -274,7 +257,7 @@ fn voxel_region(engine: &Engine, args: &Args) -> Result<([i32; 3], [i32; 3]), Fl
     Ok((low, size))
 }
 
-/// A 3D array a ReadVoxels gives: `[x][y][z]` from 1, with its `Size` (the voxels along each axis)
+/// `[x][y][z]` from 1, plus `Size`
 fn array(lua: &Lua, size: [i32; 3], mut value: impl FnMut([i32; 3]) -> LuaResult<LuaValue>) -> LuaResult<LuaTable> {
     let outer = lua.create_table_with_capacity(size[0].max(0) as usize, 1)?;
     for x in 0..size[0] {
@@ -292,8 +275,7 @@ fn array(lua: &Lua, size: [i32; 3], mut value: impl FnMut([i32; 3]) -> LuaResult
     Ok(outer)
 }
 
-/// The values of a 3D array a write is given, `[x][y][z]` from 1, which must have the region's size along each axis
-/// (unmeasured words: `terrain_voxel_args.luau` pins a client's)
+/// Walks a written `[x][y][z]` array, which must match the region's size. Error wording unmeasured.
 fn read_array(value: &LuaValue, size: [i32; 3], what: &str, mut each: impl FnMut([i32; 3], LuaValue) -> Result<(), Flow>) -> Result<(), Flow> {
     let wrong = || raise(format!("{what} array does not match the region's size"));
     let LuaValue::Table(outer) = value else { return wrong() };
@@ -326,8 +308,7 @@ fn number(engine: &Engine, value: &LuaValue) -> Result<f64, Flow> {
     }
 }
 
-/// A terrain material argument: an Enum.Material item (its name or number too) that is one of Terrain's (unmeasured words for
-/// one that is not: `terrain_voxel_args.luau` pins a client's)
+/// An Enum.Material (or its name or number) that terrain can hold. Error wording unmeasured.
 fn material(lua: &Lua, engine: &Engine, names: &Names, value: &LuaValue) -> Result<u8, Flow> {
     let Some(item) = convert::coerce_enum_arg(lua, engine, names.material, value) else {
         return raise(format!("Unable to cast {} to Material", camera::cast_name(engine, value)));
@@ -348,8 +329,7 @@ fn each_voxel(low: [i32; 3], size: [i32; 3], mut each: impl FnMut([i32; 3], [i32
     }
 }
 
-/// The channels ReadVoxelChannels and WriteVoxelChannels take (Roblox's Terrain reference; `SolidMaterialIndex`, a material
-/// slot's index, is not emulated: ree keeps no material slots)
+/// `SolidMaterialIndex` isn't emulated, ree has no material slots
 const CHANNELS: [&str; 3] = ["SolidMaterial", "SolidOccupancy", "LiquidOccupancy"];
 const INDEX_CHANNEL: &str = "SolidMaterialIndex";
 
@@ -395,7 +375,6 @@ fn write_voxels(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: Instance
     Ok(none())
 }
 
-/// The channel ids a ReadVoxelChannels asks for, as indexes into [`CHANNELS`]
 fn channel_ids(lua: &Lua, engine: &Engine, value: &LuaValue) -> Result<Vec<usize>, Flow> {
     let LuaValue::Table(list) = value else {
         return match value {
@@ -412,7 +391,6 @@ fn channel_ids(lua: &Lua, engine: &Engine, value: &LuaValue) -> Result<Vec<usize
         };
         match CHANNELS.iter().position(|&known| known == name) {
             Some(id) => ids.push(id),
-            // (a material slot's index: ree keeps no material slots, so the channel is left out)
             None if name == INDEX_CHANNEL => engine.missing(Some(lua), "Terrain", "ReadVoxelChannels SolidMaterialIndex"),
             None => return raise(format!("{name} is not a voxel channel")),
         }
@@ -457,8 +435,7 @@ fn write_voxel_channels(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: 
     };
     let count = size.iter().map(|&n| n as usize).product();
     let index = |[x, y, z]: [i32; 3]| ((x * size[1] + y) * size[2] + z) as usize;
-    // (Roblox's Terrain reference: SolidMaterial and SolidMaterialIndex together raise; an index alone needs material slots,
-    // which ree does not keep, so it is reported and left out)
+    // both together raise; an index alone needs material slots, so it's reported and skipped
     let index_channel: LuaValue = channels.raw_get(INDEX_CHANNEL)?;
     if !index_channel.is_nil() {
         if !channels.raw_get::<LuaValue>(CHANNELS[0])?.is_nil() {
@@ -466,7 +443,7 @@ fn write_voxel_channels(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: 
         }
         engine.missing(Some(lua), "Terrain", "WriteVoxelChannels SolidMaterialIndex");
     }
-    // (a channel left out keeps what the voxel holds)
+    // missing channels keep the voxel's value
     let mut given: [Option<Vec<u8>>; 3] = [None, None, None];
     for (id, name) in CHANNELS.iter().enumerate() {
         let value: LuaValue = channels.raw_get(*name)?;
@@ -477,7 +454,6 @@ fn write_voxel_channels(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: 
         read_array(&value, size, name, |at, value| {
             channel[index(at)] = match id {
                 0 => match material(lua, engine, names, &value)? {
-                    // (Roblox's Shorelines announcement: water is no solid material; a voxel of water alone is Air with liquid)
                     WATER => return raise("Water is not a valid SolidMaterial"),
                     material => material,
                 },
@@ -506,7 +482,6 @@ fn write_voxel_channels(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: 
     Ok(none())
 }
 
-/// FillRegion(region, resolution, material): every voxel of the region full of the material (Air empties it)
 fn fill_region(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: InstanceId, args: &Args) -> Result<LuaMultiValue, Flow> {
     let filled = material(lua, engine, names, args.get(3))?;
     let (low, size) = voxel_region(engine, args)?;
@@ -516,8 +491,7 @@ fn fill_region(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: InstanceI
     Ok(none())
 }
 
-/// ReplaceMaterial(region, resolution, source, target): each voxel of the source material becomes the target's, as full as
-/// it was (Air as the target empties it; water alone counts as Water)
+/// Keeps each voxel's occupancy
 fn replace_material(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: InstanceId, args: &Args) -> Result<LuaMultiValue, Flow> {
     let target = material(lua, engine, names, args.get(4))?;
     let source = material(lua, engine, names, args.get(3))?;
@@ -533,19 +507,128 @@ fn replace_material(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: Inst
     Ok(none())
 }
 
-/// Installs the voxel methods on Terrain (from world::install).
+/// Most voxels one shape fill may visit (a guess, unmeasured)
+const MAX_FILL_VOXELS: u64 = 1 << 26;
+
+/// Fills every voxel near a shape. `distance` is a voxel centre's signed distance to the surface in studs (negative inside),
+/// and occupancy is `0.5 - distance / 4`, so a centre on the surface is half full. Solids only grow (the higher occupancy
+/// takes the material), Water fills the liquid, Air empties both. All of it is a guess until `terrain_fill_shapes.luau` is
+/// captured.
+fn fill_shape(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: InstanceId, args: &Args, material_at: usize, low: Vec3, high: Vec3, distance: impl Fn(Vec3) -> f32) -> Result<LuaMultiValue, Flow> {
+    let filled = material(lua, engine, names, args.get(material_at))?;
+    if !low.is_finite() || !high.is_finite() {
+        return Ok(none());
+    }
+
+    let first = ((low - RESOLUTION / 2.0) / RESOLUTION - 0.5).ceil();
+    let last = ((high + RESOLUTION / 2.0) / RESOLUTION - 0.5).floor();
+    let span = (last - first + 1.0).max(Vec3::ZERO);
+    if span.x as u64 * span.y as u64 * span.z as u64 > MAX_FILL_VOXELS {
+        return raise("Region is too large");
+    }
+
+    take_place(engine, names, terrain);
+    let mut state = engine.state.borrow_mut();
+    let size = [span.x as i32, span.y as i32, span.z as i32];
+    each_voxel([first.x as i32, first.y as i32, first.z as i32], size, |_, at| {
+        let centre = (Vec3::new(at[0] as f32, at[1] as f32, at[2] as f32) + 0.5) * RESOLUTION;
+        let added = occupancy_byte((0.5 - distance(centre) / RESOLUTION) as f64);
+        if added == 0 {
+            return;
+        }
+
+        let (mut solid_material, mut solid, mut liquid) = state.terrain.get(at).channels();
+        match filled {
+            AIR => {
+                solid = solid.min(255 - added);
+                liquid = liquid.min(255 - added);
+            }
+            WATER => liquid = liquid.max(added),
+            _ => {
+                if added >= solid {
+                    solid_material = filled;
+                }
+                solid = solid.max(added);
+            }
+        }
+
+        state.terrain.set(at, Voxel::new(solid_material, solid, liquid));
+    });
+    Ok(none())
+}
+
+/// A box's signed distance, `half` its half size
+fn box_distance(local: Vec3, half: Vec3) -> f32 {
+    let outside = local.abs() - half;
+    outside.max(Vec3::ZERO).length() + outside.max_element().min(0.0)
+}
+
+/// The world bounds of a box turned by `frame`
+fn frame_bounds(frame: Affine3A, half: Vec3) -> (Vec3, Vec3) {
+    let matrix = frame.matrix3;
+    let reach = matrix.x_axis.abs() * half.x + matrix.y_axis.abs() * half.y + matrix.z_axis.abs() * half.z;
+    let centre = Vec3::from(frame.translation);
+    (centre - Vec3::from(reach), centre + Vec3::from(reach))
+}
+
+fn fill_block(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: InstanceId, args: &Args) -> Result<LuaMultiValue, Flow> {
+    let (Some(frame), Some(size)) = (cframe_arg(args.get(1)), vector_arg(args.get(2))) else { return Ok(none()) };
+    let half = size.abs() / 2.0;
+    let inverse = frame.inverse();
+    let (low, high) = frame_bounds(frame, half);
+    fill_shape(lua, engine, names, terrain, args, 3, low, high, |centre| box_distance(inverse.transform_point3(centre), half))
+}
+
+fn fill_ball(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: InstanceId, args: &Args) -> Result<LuaMultiValue, Flow> {
+    let Some(centre) = vector_arg(args.get(1)) else { return Ok(none()) };
+    let radius = number(engine, args.get(2))?.abs() as f32;
+    fill_shape(lua, engine, names, terrain, args, 3, centre - radius, centre + radius, |at| at.distance(centre) - radius)
+}
+
+/// The cylinder runs along the CFrame's Y axis
+fn fill_cylinder(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: InstanceId, args: &Args) -> Result<LuaMultiValue, Flow> {
+    let Some(frame) = cframe_arg(args.get(1)) else { return Ok(none()) };
+    let height = number(engine, args.get(2))?.abs() as f32;
+    let radius = number(engine, args.get(3))?.abs() as f32;
+    let inverse = frame.inverse();
+    let (low, high) = frame_bounds(frame, Vec3::new(radius, height / 2.0, radius));
+    fill_shape(lua, engine, names, terrain, args, 4, low, high, |centre| {
+        let local = inverse.transform_point3(centre);
+        let across = Vec3::new(local.x, 0.0, local.z).length() - radius;
+        let along = local.y.abs() - height / 2.0;
+        Vec3::new(across, along, 0.0).max(Vec3::ZERO).length() + across.max(along).min(0.0)
+    })
+}
+
+/// A WedgePart's shape: the box less its top front edge, the slope rising toward +Z (world/convex.rs)
+fn fill_wedge(lua: &Lua, engine: &Rc<Engine>, names: &Names, terrain: InstanceId, args: &Args) -> Result<LuaMultiValue, Flow> {
+    let (Some(frame), Some(size)) = (cframe_arg(args.get(1)), vector_arg(args.get(2))) else { return Ok(none()) };
+    let half = size.abs() / 2.0;
+    let slope = Vec3::new(0.0, half.z, -half.y).normalize_or_zero();
+    let inverse = frame.inverse();
+    let (low, high) = frame_bounds(frame, half);
+    fill_shape(lua, engine, names, terrain, args, 3, low, high, |centre| {
+        let local = inverse.transform_point3(centre);
+        box_distance(local, half).max(local.dot(slope))
+    })
+}
+
 pub fn install(engine: &Rc<Engine>) {
     let Some(names) = Names::of(engine) else { return };
     let Some(class) = engine.reflection.class_id("Terrain") else { return };
     let names = Rc::new(names);
     type VoxelMethod = fn(&Lua, &Rc<Engine>, &Names, InstanceId, &Args) -> Result<LuaMultiValue, Flow>;
-    let members: [(&str, VoxelMethod); 6] = [
+    let members: [(&str, VoxelMethod); 10] = [
         ("ReadVoxels", read_voxels),
         ("WriteVoxels", write_voxels),
         ("ReadVoxelChannels", read_voxel_channels),
         ("WriteVoxelChannels", write_voxel_channels),
         ("FillRegion", fill_region),
         ("ReplaceMaterial", replace_material),
+        ("FillBlock", fill_block),
+        ("FillBall", fill_ball),
+        ("FillCylinder", fill_cylinder),
+        ("FillWedge", fill_wedge),
     ];
     let mut behaviors = engine.behaviors.borrow_mut();
     for (member, behavior) in members {
@@ -553,13 +636,11 @@ pub fn install(engine: &Rc<Engine>) {
         let names = names.clone();
         let method: MethodFn = Rc::new(move |lua, engine, terrain, args| behavior(lua, engine, &names, terrain, args));
         behaviors.add_method(class, name, method);
-        // (FillRegion and ReplaceMaterial take a reflected signature a client casts from the last argument to the first, as it does
-        // an unemulated method's: tools/parity/expected/argument_checks_members.txt; the others check their own, OWN_CHECKS)
-        if matches!(member, "FillRegion" | "ReplaceMaterial") {
+        // these cast their arguments last to first like the real engine (argument_checks_members), the rest check their own
+        if matches!(member, "FillRegion" | "ReplaceMaterial" | "FillBlock" | "FillBall" | "FillCylinder" | "FillWedge") {
             behaviors.check_arguments(class, name);
         }
     }
-    // Clear(): every voxel empty (the place's are dropped too)
     if let Some(name) = engine.reflection.name_id("Clear") {
         let names = names.clone();
         behaviors.add_method(class, name, Rc::new(move |_, engine, terrain, _| {
@@ -568,9 +649,7 @@ pub fn install(engine: &Rc<Engine>) {
             Ok(none())
         }));
     }
-    // CountCells(): the voxels that hold a material, water included (Roblox's Terrain reference: "the approximate number of
-    // non-empty cells"; unmeasured past an empty Terrain, which answers 0 and ignores extra arguments on a Studio 0.747 playing
-    // client and server: tools/parity/probes/selection_terrain.luau)
+    // water counts. Only the empty case is measured (selection_terrain.luau)
     if let Some(name) = engine.reflection.name_id("CountCells") {
         let names = names.clone();
         behaviors.add_method(class, name, Rc::new(move |_, engine, terrain, _| {
@@ -584,8 +663,6 @@ pub fn install(engine: &Rc<Engine>) {
 mod tests {
     use super::*;
 
-    /// A grid's header, then each chunk's offset from the one before it (from the origin for the first) as three big-endian
-    /// i32s with their bytes interleaved, then its voxels
     fn grid(chunks: &[([i32; 3], &[u8])]) -> Vec<u8> {
         let mut bytes = vec![1, 5];
         for (offset, voxels) in chunks {
@@ -596,8 +673,7 @@ mod tests {
         bytes
     }
 
-    /// A chunk's voxels: Water then Pavement (no occupancy byte: full), then Air to the chunk's end (32766 = 127 runs of 256
-    /// and one of 254, a count n standing for n + 1 voxels)
+    /// Full Water, full Pavement, then Air to the end (127 runs of 256 and one of 254)
     fn water_then_pavement() -> Vec<u8> {
         let mut voxels = vec![WATER, 22];
         for _ in 0..127 {
@@ -624,8 +700,7 @@ mod tests {
 
     #[test]
     fn decodes_occupancy_liquid_and_refuses_broken_grids() {
-        // one chunk at (-1, 2, 0): a Grass voxel 0x80 full, a Sand voxel full with liquid 0x40 beside it (a count of 0), the rest
-        // Air (32766 = 127 runs of 256 and one of 254)
+        // chunk (-1, 2, 0): half Grass, half Sand with liquid 0x40, then Air
         let mut bytes = vec![1, 5];
         let offset = [-1i32, 2, 0].map(i32::to_be_bytes);
         bytes.extend((0..4).flat_map(|byte| offset.iter().map(move |axis| axis[byte])));
